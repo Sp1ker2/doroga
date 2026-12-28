@@ -1,0 +1,259 @@
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import { ask } from './brain'
+import { loadCity, openCity, type CityCard } from './cities'
+import { Kind, place, type Head, type Place } from './map/city'
+import type { Point, Route, Way } from './map/roads'
+import type { Found } from './map/search'
+import { Guide } from './where/guide'
+import { Locator, type Here, type Signal } from './where/locator'
+
+const read = (key: string) => { try { return localStorage.getItem(key) ?? '' } catch { return '' } }
+const write = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* not remembered, nothing else breaks */ } }
+
+export interface OpenCity { head: Head; width: number; height: number; places: Place[]; geo: ReturnType<typeof place> }
+export type Sheet = 'none' | 'search' | 'where' | 'pick' | 'hide' | 'route'
+
+export const city = shallowRef<OpenCity | null>(null)
+export const opening = reactive({ id: '', part: 0, problem: '' })
+export const sheet = ref<Sheet>('none')
+export const here = shallowRef<Here | null>(null)
+export const signal = ref<Signal>('off')
+export const away = ref(0) // how far from the city the satellites put us, km
+export const facing = ref<number | null>(null)
+export const target = shallowRef<Found | null>(null)
+export const way = ref<Way>(read('doroga-way') === 'car' ? 'car' : 'foot')
+export const route = shallowRef<Route | null>(null)
+export const shelters = shallowRef<{ place: Place; route: Route }[]>([])
+export const chosen = ref<number | null>(null)
+export const problem = ref('')
+export const busy = ref(false)
+export const voice = ref(read('doroga-voice') !== 'off')
+export const kinds = reactive(new Set<number>([Kind.shelter, Kind.metro]))
+/** What the guide shows now; it is not reactive itself. */
+export const going = shallowRef<{ guide: Guide; turn: number } | null>(null)
+export const arrived = ref(false)
+export const stepping = ref(false) // we count steps
+let locator: Locator | null = null
+let after: (() => void) | null = null // what the person wanted before we asked where they are
+let look = 0
+let screenLock: WakeLockSentinel | null = null
+
+export const lastCity = () => read('doroga-city')
+export const sure = computed(() => here.value?.by === 'gps' && signal.value === 'good')
+
+export async function enter(card: Pick<CityCard, 'id'> & Partial<CityCard>, again = false): Promise<boolean> {
+  Object.assign(opening, { id: card.id, part: 0, problem: '' })
+  try {
+    let file = again ? null : await openCity(card.id)
+    if (!file) {
+      if (!card.bytes) return false
+      file = await loadCity(card as CityCard, (p) => (opening.part = p))
+    }
+    const opened = await ask('open', file)
+    leave()
+    city.value = { ...opened, geo: place(opened.head) }
+    write('doroga-city', card.id)
+    locator = new Locator(city.value, {
+      here: (h) => moved(h),
+      signal: (s, km) => ([signal.value, away.value] = [s, km]),
+      facing: (d) => (facing.value = d),
+    })
+    // Asked at once only if it was allowed before: a question out of nowhere is refused.
+    const right = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null)
+    if (right?.state === 'granted') locator.listen()
+    return true
+  } catch (e) {
+    opening.problem = e instanceof TypeError ? "Немає зв'язку. Щоб завантажити місто, потрібен інтернет." : (e as Error).message
+    return false
+  } finally {
+    opening.id = ''
+  }
+}
+
+export function leave() {
+  stop()
+  locator?.close()
+  locator = null
+  here.value = target.value = route.value = city.value = null
+  shelters.value = []
+  signal.value = 'off'
+  sheet.value = 'none'
+}
+
+export const listen = () => locator?.listen()
+
+/** The person says where they are. This is believed more than the satellites. */
+export function stand(p: Point) {
+  locator?.stand(p)
+  sheet.value = 'none'
+  const go = after
+  after = null
+  go?.()
+}
+export const believe = () => locator?.believe()
+export const refuse = () => locator?.refuse()
+
+/** Does something that needs our place, and asks for the place first if it is unknown. */
+function placed(action: () => void) {
+  if (here.value) return action()
+  after = action
+  listen()
+  sheet.value = 'where'
+}
+export function forgetWish() { after = null }
+
+export function choose(found: Found | null, id: number | null = null) {
+  stop()
+  target.value = found
+  chosen.value = id
+  route.value = null
+  problem.value = ''
+  if (found) {
+    sheet.value = 'route'
+    if (here.value) void plan()
+  } else sheet.value = 'none'
+}
+
+export const lead = () => placed(() => { sheet.value = 'route'; void plan() })
+
+/** Only what the other thread needs: it cannot take the wrappers of Vue. */
+const spot = ({ x, y }: Point): Point => ({ x, y })
+
+export async function plan(): Promise<void> {
+  const [to, from, mine] = [target.value, here.value, ++look]
+  if (!to || !from) return
+  busy.value = true
+  const found = await ask('route', spot(from), spot(to), way.value).catch(() => null)
+  if (mine !== look) return // another one was asked since
+  busy.value = false
+  route.value = found
+  problem.value = found ? '' : way.value === 'car' ? 'Сюди не можна проїхати автомобілем. Спробуйте пішки.' : 'Дороги сюди на карті немає.'
+}
+watch(way, (w) => {
+  write('doroga-way', w)
+  if (sheet.value === 'route') void plan()
+})
+watch(voice, (v) => write('doroga-voice', v ? 'on' : 'off'))
+
+export const hide = () => placed(async () => {
+  stop()
+  const mine = ++look
+  sheet.value = 'hide'
+  busy.value = true
+  problem.value = ''
+  shelters.value = []
+  const list = await ask('hide', spot(here.value!), 6).catch(() => [])
+  if (mine !== look) return
+  busy.value = false
+  shelters.value = list
+  if (list[0]) aim(0)
+  else problem.value = 'На карті немає укриттів, до яких можна дійти звідси.'
+})
+export function aim(i: number) {
+  const s = shelters.value[i]!
+  chosen.value = s.place.id
+  route.value = s.route
+  target.value = { title: s.place.name || 'Укриття', note: '', x: s.place.x, y: s.place.y }
+}
+
+// --- on the way
+
+let tick: ReturnType<typeof setInterval> | undefined
+let told = 0 // when the guide got its last real news
+
+export function start(on: Way) {
+  if (!route.value || !here.value) return
+  going.value = { guide: new Guide(route.value, on), turn: 0 }
+  arrived.value = false
+  sheet.value = 'none'
+  told = Date.now()
+  listen()
+  // The compass and the steps may be asked for only right after a touch.
+  void locator?.sense().then((ok) => (stepping.value = ok && on === 'foot'))
+  void navigator.wakeLock?.request('screen').then((l) => (screenLock = l)).catch(() => {})
+  tick = setInterval(beat, 1000)
+  if (on === 'foot' || going.value.guide.next.turn === 'finish') say(going.value.guide.say())
+  else say(going.value.guide.say() ?? 'Рушайте за стрілкою')
+}
+
+export function stop() {
+  clearInterval(tick)
+  going.value = null
+  stepping.value = false
+  void screenLock?.release().catch(() => {})
+  screenLock = null
+  if ('speechSynthesis' in window) speechSynthesis.cancel()
+}
+
+function beat() {
+  const g = going.value
+  if (!g) return
+  const silent = Date.now() - told > (g.guide.way === 'car' ? 4000 : 9000)
+  // On foot counted steps are better than guessing by the speed.
+  if (silent && !(g.guide.way === 'foot' && stepping.value)) {
+    g.guide.coast(1)
+    locator?.guess(g.guide.place, 'speed', 40)
+  }
+  show()
+}
+
+function show() {
+  const g = going.value
+  if (!g) return
+  going.value = { ...g, turn: g.turn + 1 }
+  if (g.guide.finished) {
+    say('Ви на місці')
+    arrived.value = true
+    stop()
+    return
+  }
+  say(g.guide.say())
+}
+
+let before = 0
+function moved(h: Here) {
+  here.value = h
+  const g = going.value
+  if (!g || h.by === 'speed') return
+  const seconds = before ? (h.time - before) / 1000 : 0
+  before = h.time
+  told = Date.now()
+  if (!g.guide.here(h, h.accuracy, h.by === 'gps' && seconds < 8 ? seconds : 0)) return void again(g.guide.way)
+  show()
+}
+
+/** Off the route: another one from here, without a question. */
+async function again(on: Way) {
+  const [to, from] = [target.value, here.value]
+  const g = going.value
+  if (!to || !from || busy.value) return
+  busy.value = true
+  const found = await ask('route', spot(from), spot(to), on).catch(() => null)
+  busy.value = false
+  if (!found || going.value?.guide !== g?.guide) return
+  route.value = found
+  going.value = { guide: new Guide(found, on), turn: 0 }
+  say('Маршрут змінено')
+  show()
+}
+
+export function passed() {
+  const g = going.value
+  if (!g) return
+  told = Date.now() - 60_000
+  g.guide.passed()
+  locator?.guess(g.guide.place, 'hand', 60)
+  show()
+}
+
+let speaker: SpeechSynthesisVoice | null | undefined
+export function say(text: string | null) {
+  if (!text || !voice.value || !('speechSynthesis' in window)) return
+  speaker = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('uk')) ?? null
+  const phrase = new SpeechSynthesisUtterance(text)
+  phrase.lang = 'uk-UA'
+  if (speaker) phrase.voice = speaker
+  speechSynthesis.speak(phrase)
+}
+/** Is there anybody to speak Ukrainian in this phone? */
+export const speaks = () => 'speechSynthesis' in window && speechSynthesis.getVoices().some((v) => v.lang.toLowerCase().startsWith('uk'))
