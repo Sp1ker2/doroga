@@ -5,6 +5,9 @@ export interface Point { x: number; y: number }
 /** The nearest place on a road: `along` metres from the beginning of the edge. */
 export interface Snap extends Point { edge: number; along: number; far: number }
 export type Turn = 'start' | 'straight' | 'slight-left' | 'left' | 'sharp-left' | 'slight-right' | 'right' | 'sharp-right' | 'back' | 'round' | 'steps' | 'under' | 'finish'
+/** Seconds that a driver gives for not turning round in the middle of a street. */
+const ROUND = 90
+const degrees = (a: number) => ((((a * 180) / Math.PI + 540) % 360) + 360) % 360 - 180
 export interface Step { turn: Turn; street: string; length: number; at: number; exit?: number }
 export interface Route { points: Float32Array; /** metres from the start to each point */ along: Float32Array; length: number; seconds: number; steps: Step[] }
 
@@ -142,7 +145,7 @@ export class Roads {
   }
 
   /** Walks over the graph from a place. `done` is asked at every state, in the order of cost. */
-  private walk(start: Snap, way: Way, rest: (node: number) => number, done: (state: number, node: number, cost: number) => boolean) {
+  private walk(start: Snap, way: Way, first: (forward: boolean) => number, rest: (node: number) => number, done: (state: number, node: number, cost: number) => boolean) {
     const { a, b, length } = this.city
     this.turn++
     const heap = new Heap()
@@ -153,8 +156,8 @@ export class Roads {
       this.by[state] = by
       heap.push(cost + rest(this.end(state)), state)
     }
-    add(2 * start.edge, (length[start.edge]! - start.along) * this.pace(start.edge, true, way), -1)
-    add(2 * start.edge + 1, start.along * this.pace(start.edge, false, way), -1)
+    add(2 * start.edge, (length[start.edge]! - start.along) * this.pace(start.edge, true, way) + first(true), -1)
+    add(2 * start.edge + 1, start.along * this.pace(start.edge, false, way) + first(false), -1)
     while (heap.size) {
       const [key, state] = heap.pop()
       const cost = this.cost[state]!
@@ -175,21 +178,36 @@ export class Roads {
     }
   }
 
-  route(start: Point, end: Point, way: Way): Route | null {
+  /** `course` is where the person is going now, in radians from the north: a car does not turn round for nothing. */
+  route(start: Point, end: Point, way: Way, course: number | null = null): Route | null {
     const [from, to] = [this.snap(start, way), this.snap(end, way)]
-    return from && to && this.between(from, to, way)
+    return from && to && this.between(from, to, way, course, way === 'foot' ? end : null)
   }
 
-  private between(from: Snap, to: Snap, way: Way): Route | null {
+  /** Does this direction of the road lead back from where the person is going? */
+  private against(at: Snap, forward: boolean, course: number | null): boolean {
+    if (course === null) return false
+    const { from, points } = this.city
+    let k = from[at.edge]!
+    for (let along = 0; k + 2 < from[at.edge + 1]!; k++) {
+      along += Math.hypot(points[2 * k + 2]! - points[2 * k]!, points[2 * k + 3]! - points[2 * k + 1]!)
+      if (along >= at.along) break
+    }
+    const line = Math.atan2(points[2 * k + 2]! - points[2 * k]!, points[2 * k + 3]! - points[2 * k + 1]!)
+    return Math.abs(degrees(line + (forward ? 0 : Math.PI) - course)) > 110
+  }
+
+  private between(from: Snap, to: Snap, way: Way, course: number | null = null, end: Point | null = null): Route | null {
+    const first = (forward: boolean) => (way === 'car' && this.against(from, forward, course) ? ROUND : 0)
     const { a, b, length, nodes } = this.city
     const fastest = way === 'foot' ? 0.95 / FOOT : 3.6 / Math.max(...this.city.head.speed)
     const rest = (n: number) => Math.hypot(nodes[2 * n]! - to.x, nodes[2 * n + 1]! - to.y) * fastest
     let best = Infinity
     let last = -1 // the state before the last edge
     let [enter, leave] = [from.along, to.along] // where the last edge begins for us
-    if (from.edge === to.edge) best = Math.abs(to.along - from.along) * this.pace(from.edge, to.along >= from.along, way)
+    if (from.edge === to.edge) best = Math.abs(to.along - from.along) * this.pace(from.edge, to.along >= from.along, way) + first(to.along >= from.along)
     if (Number.isNaN(best)) best = Infinity // no distance in a forbidden direction
-    this.walk(from, way, rest, (state, node, cost) => {
+    this.walk(from, way, first, rest, (state, node, cost) => {
       if (cost + rest(node) >= best) return true
       if (way === 'car' && (state >> 1 === to.edge || this.bans.has(this.key(state >> 1, node, to.edge)))) return false
       for (const forward of [true, false]) {
@@ -206,7 +224,8 @@ export class Roads {
       legs.push({ edge: e, from: this.by[s]! < 0 ? from.along : s & 1 ? length[e]! : 0, to: s & 1 ? 0 : length[e]! })
     }
     legs.reverse()
-    return this.describe(legs.filter((l) => l.from !== l.to || legs.length === 1), best, way)
+    const used = legs.filter((l) => l.from !== l.to || legs.length === 1)
+    return this.describe(used, best, way, end, this.against(from, used[0]!.to >= used[0]!.from, course))
   }
 
   /** The nearest places to hide, by the way on foot and not by the straight line. */
@@ -214,18 +233,20 @@ export class Roads {
     const from = this.snap(start, 'foot')
     if (!from) return []
     const { a, b, length } = this.city
-    const found = new Map<number, { place: Place; snap: Snap; cost: number }>()
+    const found = new Map<number | string, { place: Place; snap: Snap; cost: number }>()
     const see = (edge: number, cost: (s: Snap) => number) => {
       for (const s of this.shelters.get(edge) ?? []) {
         // Metro and car parks go down when there is a real shelter not much farther.
         const c = cost(s.snap) + (s.snap.far * 1.3) / FOOT + (s.place.kind === Kind.parking ? 180 : 0)
-        if (c < (found.get(s.place.id)?.cost ?? Infinity)) found.set(s.place.id, { ...s, cost: c })
+        // Six doors of one station are one shelter.
+        const id = s.place.kind === Kind.metro ? s.place.name || `${Math.round(s.place.x / 300)} ${Math.round(s.place.y / 300)}` : s.place.id
+        if (c < (found.get(id)?.cost ?? Infinity)) found.set(id, { ...s, cost: c })
       }
     }
     see(from.edge, (s) => Math.abs(s.along - from.along) * this.pace(from.edge, true, 'foot'))
     const enough = () => [...found.values()].sort((p, q) => p.cost - q.cost)[count - 1]?.cost ?? Infinity
     let limit = enough()
-    this.walk(from, 'foot', () => 0, (_, node, cost) => {
+    this.walk(from, 'foot', () => 0, () => 0, (_, node, cost) => {
       if (cost > limit) return true
       for (let k = this.from[node]!; k < this.from[node + 1]!; k++) {
         const e = this.out[k]!
@@ -238,12 +259,62 @@ export class Roads {
       return false
     })
     return [...found.values()].sort((p, q) => p.cost - q.cost).slice(0, count).flatMap(({ place, snap }) => {
-      const route = this.between(from, snap, 'foot')
+      const route = this.between(from, snap, 'foot', null, place)
       return route ? [{ place, route }] : []
     })
   }
 
-  private describe(legs: { edge: number; from: number; to: number }[], seconds: number, way: Way): Route {
+  /** Another road that also goes on ahead, where one could go by mistake. The angle is from our road to that one. */
+  private fork(node: number, was: number, now: number, way: Way, ours: number, came: number): number | null {
+    if (way === 'foot') return null
+    const { a, kind, name } = this.city
+    let best: number | null = null
+    for (let k = this.from[node]!; k < this.from[node + 1]!; k++) {
+      const e = this.out[k]!
+      if (e === was || e === now || this.pace(e, a[e] === node, way) === Infinity) continue
+      // Nobody takes a yard for the road, unless we are in yards ourselves.
+      if (kind[e]! >= 6 && kind[now]! < 6) continue
+      const there = this.away(e, node, 30)
+      const turn = degrees(there - came)
+      if (Math.abs(turn) > 50) continue
+      // It is clear without words that a street goes on, if the other one is smaller or bends more.
+      const same = (x: number) => name[x] === name[was] && name[x] !== 0
+      const natural = (same(now) && !same(e)) || (same(now) === same(e) && (kind[now]! < kind[e]! || (kind[now] === kind[e] && Math.abs(degrees(ours - came)) + 20 < Math.abs(turn))))
+      if (natural && Math.abs(degrees(ours - came)) < 28) continue
+      const side = degrees(there - ours)
+      if (best === null || Math.abs(side) < Math.abs(best)) best = side
+    }
+    return best
+  }
+
+  /** Does our street turn aside here, while the way goes straight on along another one? */
+  private leaves(node: number, was: number, now: number, way: Way, came: number): boolean {
+    const { a, name } = this.city
+    if (way === 'foot' || !name[was] || name[now] === name[was]) return false
+    for (let k = this.from[node]!; k < this.from[node + 1]!; k++) {
+      const e = this.out[k]!
+      if (e !== was && e !== now && name[e] === name[was] && this.pace(e, a[e] === node, way) < Infinity && Math.abs(degrees(this.away(e, node, 30) - came)) < 135) return true
+    }
+    return false
+  }
+
+  /** Where an edge leads from its node, looking so many metres ahead. */
+  private away(edge: number, node: number, far: number): number {
+    const { from, points, a } = this.city
+    const [start, side, last] = a[edge] === node ? [from[edge]!, 1, from[edge + 1]! - 1] : [from[edge + 1]! - 1, -1, from[edge]!]
+    let k = start
+    let [x, y, left] = [points[2 * k]!, points[2 * k + 1]!, far]
+    while (k !== last && left > 0) {
+      k += side
+      const [nx, ny] = [points[2 * k]!, points[2 * k + 1]!]
+      const size = Math.hypot(nx - x, ny - y)
+      const t = size > left ? left / size : 1
+      ;[x, y, left] = [x + (nx - x) * t, y + (ny - y) * t, left - size]
+    }
+    return Math.atan2(x - points[2 * start]!, y - points[2 * start + 1]!)
+  }
+
+  private describe(legs: { edge: number; from: number; to: number }[], seconds: number, way: Way, end: Point | null, back: boolean): Route {
     const { from, points, name, names, flags } = this.city
     const line: number[] = []
     const add = (x: number, y: number) => {
@@ -268,6 +339,9 @@ export class Roads {
       starts.push(Math.max(0, line.length / 2 - 1))
       for (let i = 0; i < part.length; i += 2) add(part[i]!, part[i + 1]!)
     }
+    // The door is often away from the road: the last metres are a straight line, but they are not kept silent about.
+    const door = end && Math.hypot(end.x - line.at(-2)!, end.y - line.at(-1)!) > 12 ? line.length / 2 - 1 : 0
+    if (door) add(end!.x, end!.y)
     const n = line.length / 2
     const along = new Float32Array(n)
     for (let i = 1; i < n; i++) along[i] = along[i - 1]! + Math.hypot(line[2 * i]! - line[2 * i - 2]!, line[2 * i + 1]! - line[2 * i - 1]!)
@@ -279,7 +353,12 @@ export class Roads {
       while (i + side >= 0 && i + side < n && Math.abs(along[i]! - along[at]!) < 12) i += side
       return Math.atan2((line[2 * i]! - line[2 * at]!) * side, (line[2 * i + 1]! - line[2 * at + 1]!) * side)
     }
-    const steps: Step[] = [{ turn: 'start', street: names[name[legs[0]!.edge]!]!, length: 0, at: 0 }]
+    interface Draft extends Step { first: number; angle: number; fork: number | null; quiet: boolean; was: number; leaves: boolean }
+    const word = (angle: number): Turn => {
+      const [size, side] = [Math.abs(angle), angle > 0 ? 'right' : 'left'] as const
+      return size < 28 ? 'straight' : size < 55 ? `slight-${side}` : size < 125 ? side : size < 165 ? `sharp-${side}` : 'back'
+    }
+    const steps: (Step & Partial<Draft>)[] = [{ turn: back ? 'back' : 'start', street: back ? '' : names[name[legs[0]!.edge]!]!, length: 0, at: 0 }]
     let exit = 0
     for (let i = 1; i < legs.length; i++) {
       const [was, now] = [legs[i - 1]!.edge, legs[i]!.edge]
@@ -303,23 +382,47 @@ export class Roads {
           continue
         }
       }
-      let angle = ((heading(starts[i]!, 1) - heading(starts[i]!, -1)) * 180) / Math.PI
-      angle = ((angle + 540) % 360) - 180
-      const size = Math.abs(angle)
-      const side = angle > 0 ? 'right' : 'left'
-      const turn: Turn = size < 28 ? 'straight' : size < 55 ? `slight-${side}` : size < 125 ? side : size < 165 ? `sharp-${side}` : 'back'
-      if (turn === 'straight') {
+      const angle = degrees(heading(starts[i]!, 1) - heading(starts[i]!, -1))
+      const node = legs[i - 1]!.to === 0 ? this.city.a[was]! : this.city.b[was]!
+      const [ours, came] = [this.away(now, node, 30), heading(starts[i]!, -1)]
+      const fork = this.fork(node, was, now, way, ours, came)
+      const same = name[now] === name[was]
+      const alone = this.from[node + 1]! - this.from[node]! === 2
+      // A wide junction is several crossings one after another, but a person makes one turn there.
+      const gap = way === 'car' ? 30 : 15
+      if (last.first !== undefined && at - (last.at + last.length) < gap && Math.sign(angle) === Math.sign(last.angle!) && Math.abs(angle) > 12) {
+        const whole = degrees(heading(starts[i]!, 1) - heading(last.first, -1))
+        const sum = Math.sign(whole) === Math.sign(angle) || Math.abs(whole) > 150 ? Math.abs(whole) * Math.sign(angle) : last.angle! + angle
+        Object.assign(last, { angle: sum, turn: word(sum), street: street || last.street, length: at - last.at, fork: last.fork ?? fork, quiet: name[now] === last.was && Math.abs(sum) < 55 })
+        continue
+      }
+      const leaves = this.leaves(node, was, now, way, came)
+      if (Math.abs(angle) < 12 && fork === null && !leaves) {
         // The street has only changed its name, or got one.
-        if (!last.street && street && at - last.at < 60) last.street = street
+        if (!last.street && last.turn !== 'back' && street && at - last.at < 60) last.street = street
         continue
       }
       // A bend of the same street is not a turn, if there is nowhere else to go.
-      if (size < 55 && street === names[name[was]!] && street) continue
-      steps.push({ turn, street, length: 0, at })
+      steps.push({ turn: word(angle), street, length: 0, at, first: starts[i]!, angle, fork, leaves, was: name[was]!, quiet: same && (alone || Math.abs(angle) < 55) })
+    }
+    for (let i = steps.length - 1; i > 0; i--) {
+      const s = steps[i]!
+      if (s.first === undefined) continue
+      if (Math.abs(s.angle!) < 28 && s.fork !== null) s.turn = s.fork! > 0 ? 'slight-left' : 'slight-right'
+      else if ((Math.abs(s.angle!) < 28 && !(s.leaves && s.street)) || (s.quiet && s.fork === null && s.turn !== 'back')) {
+        const before = steps[i - 1]!
+        if (!before.street && before.turn !== 'back' && s.street && s.at - before.at < 60) before.street = s.street
+        steps.splice(i, 1)
+      }
+    }
+    if (door) {
+      const angle = degrees(heading(door, 1) - heading(door, -1))
+      if (total - along[door]! > 15 && Math.abs(angle) >= 28) steps.push({ turn: word(angle), street: '', length: 0, at: along[door]! })
     }
     steps.push({ turn: 'finish', street: '', length: 0, at: total })
     for (let i = 0; i + 1 < steps.length; i++) steps[i]!.length = steps[i + 1]!.at - steps[i]!.at
-    return { points: Float32Array.from(line), along, length: total, seconds: way === 'foot' ? total / FOOT : seconds, steps }
+    const plain = steps.map(({ turn, street, length, at, exit }) => (exit === undefined ? { turn, street, length, at } : { turn, street, length, at, exit }))
+    return { points: Float32Array.from(line), along, length: total, seconds: way === 'foot' ? total / FOOT : seconds, steps: plain }
   }
 
   /** Can one leave the ring at the end of this edge? */

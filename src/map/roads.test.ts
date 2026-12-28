@@ -34,6 +34,49 @@ describe('routes', () => {
     expect(new Roads(town(one)).route({ x: 10, y: 0 }, { x: 100, y: 5 }, 'car')!.length).toBeCloseTo(485)
   })
 
+  it('says which way to keep where the road forks', () => {
+    // A highway to the east, and a way off it that leaves almost straight on.
+    const c: Road[] = [
+      { line: [[0, 100], [300, 100]], name: 'Кільцева', kind: 1 }, { line: [[300, 100], [900, 100]], name: 'Кільцева', kind: 1 },
+      { line: [[300, 100], [400, 85], [600, 40]], kind: 1 }, { line: [[600, 40], [600, 0]], name: 'Бічна' }, { line: [[600, 40], [700, 40]], name: 'Інша' },
+    ]
+    const roads = new Roads(town(c))
+    const off = roads.route({ x: 10, y: 100 }, { x: 600, y: 5 }, 'car')!
+    expect(turns(off)).toEqual(['start', 'slight-right', 'right', 'finish'])
+    expect(off.steps[1]!.at).toBeCloseTo(290)
+    expect(turns(roads.route({ x: 10, y: 100 }, { x: 890, y: 100 }, 'car'))).toEqual(['start', 'finish']) // the street itself goes on
+    c[1]!.name = 'Нова' // now nothing says which of the two is the road
+    expect(turns(new Roads(town(c)).route({ x: 10, y: 100 }, { x: 890, y: 100 }, 'car'))).toEqual(['start', 'slight-left', 'finish'])
+  })
+
+  it('a wide junction is one turn', () => {
+    // An avenue of two one-way halves 20 metres apart.
+    const c: Road[] = [
+      { line: [[0, 0], [200, 0]], name: 'Мала' }, { line: [[200, 0], [220, 0]] }, { line: [[220, 0], [400, 0]], name: 'Мала' },
+      { line: [[200, 300], [200, 0]], name: 'Проспект', flags: Flag.forward }, { line: [[200, 0], [200, -300]], name: 'Проспект', flags: Flag.forward },
+      { line: [[220, -300], [220, 0]], name: 'Проспект', flags: Flag.forward }, { line: [[220, 0], [220, 300]], name: 'Проспект', flags: Flag.forward },
+    ]
+    const roads = new Roads(town(c))
+    const back = roads.route({ x: 200, y: 200 }, { x: 220, y: 200 }, 'car')!
+    expect(turns(back)).toEqual(['start', 'back', 'finish'])
+    expect(back.steps[1]).toMatchObject({ street: 'Проспект', at: 200 })
+    c[1]!.line = [[200, 0], [208, -8], [220, 0]] // crooked, as they are in life
+    expect(turns(new Roads(town(c)).route({ x: 10, y: 0 }, { x: 220, y: 200 }, 'car'))).toEqual(['start', 'left', 'finish'])
+  })
+
+  it('a car does not turn round for nothing, and says so when it must', () => {
+    const roads = new Roads(town(squares(4, 100)))
+    const east = Math.PI / 2
+    expect(turns(roads.route({ x: 150, y: 0 }, { x: 10, y: 0 }, 'car'))).toEqual(['start', 'finish'])
+    const round = roads.route({ x: 150, y: 0 }, { x: 10, y: 0 }, 'car', east)!
+    expect(round.steps[0]!.turn).toBe('start')
+    expect(round.length).toBeCloseTo(50 + 100 + 100 + 100 + 90)
+    const street = new Roads(town([{ line: [[0, 0], [3000, 0]], name: 'Довга' }]))
+    expect(turns(street.route({ x: 150, y: 0 }, { x: 10, y: 0 }, 'car', east))).toEqual(['back', 'finish'])
+    expect(turns(street.route({ x: 150, y: 0 }, { x: 10, y: 0 }, 'car', -east))).toEqual(['start', 'finish'])
+    expect(turns(street.route({ x: 150, y: 0 }, { x: 10, y: 0 }, 'foot', east))).toEqual(['back', 'finish'])
+  })
+
   it('goes round the ring and counts the exits', () => {
     const ring = Flag.forward | Flag.round
     const c: Road[] = [
@@ -89,13 +132,24 @@ describe('shelters', () => {
     expect(found.map((f) => f.place.id)).toEqual([1, 2, 0])
     expect(found[0]!.route.length).toBeCloseTo(200)
   })
+  it('counts the way from the road to the door', () => {
+    const engine = new Roads(town([{ line: [[0, 0], [500, 0]] }], { places: [place(0, 200, 80)] }))
+    const { route } = engine.hide({ x: 0, y: 0 }, 1)[0]!
+    expect(route.length).toBeCloseTo(280)
+    expect(route.steps).toMatchObject([{ turn: 'start' }, { turn: 'left', at: 200 }, { turn: 'finish', at: 280 }])
+  })
+  it('six doors of one station are one shelter', () => {
+    const doors = [0, 1, 2].map((i) => ({ ...place(i, 100 + i * 30, 5, Kind.metro), name: 'Лісова' }))
+    const engine = new Roads(town([{ line: [[0, 0], [500, 0]] }], { places: [...doors, place(3, 400, 5)] }))
+    expect(engine.hide({ x: 0, y: 0 }, 3).map((f) => f.place.id)).toEqual([0, 3])
+  })
   it('finds all of them in the right order', () => {
     const random = dice(3)
     const places = Array.from({ length: 40 }, (_, i) => place(i, random() * 900, random() * 900))
     const engine = new Roads(town(squares(9, 100), { places }), 0)
     for (let k = 0; k < 20; k++) {
       const me = { x: random() * 900, y: random() * 900 }
-      const long = (p: Place) => engine.route(me, p, 'foot')!.length + engine.snap(p, 'foot')!.far * 1.3
+      const long = (p: Place) => { const far = engine.snap(p, 'foot')!.far; return engine.route(me, p, 'foot')!.length + far * (far > 12 ? 0.3 : 1.3) }
       const want = places.map(long).sort((a, b) => a - b)[0]!
       expect(long(engine.hide(me, 3)[0]!.place)).toBeCloseTo(want, 1)
     }
