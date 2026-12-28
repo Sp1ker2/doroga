@@ -51,7 +51,7 @@ test('leads a car: left, then right, aloud, to the very end', async ({ page, con
   await expect(sign(page)).toContainText('Поверніть праворуч')
   // The wrong way: a new route from here, without a question.
   await drive([[1.6, 3], [1.2, 3], [0.8, 3], [0.4, 3], [0.1, 3]])
-  await expect.poll(async () => (await said(page)).join('|')).toContain('Маршрут змінено')
+  await expect.poll(async () => (await said(page)).join('|')).toContain('Ви рухаєтеся в інший бік')
   await page.getByRole('button', { name: 'Голос увімкнено' }).click()
   await expect(page.getByRole('button', { name: 'Без голосу' })).toBeVisible()
   await page.getByRole('button', { name: 'Закінчити' }).click()
@@ -132,6 +132,59 @@ test('on foot without the satellites the steps are counted', async ({ page, cont
   const left = async () => parseInt(await page.locator('.left span').innerText())
   const start = await left()
   await expect.poll(left, { timeout: 25_000 }).toBeLessThan(start - 5)
+})
+
+test('nobody says that we have come, if we have not moved', async ({ page, context }) => {
+  await listen(page)
+  await context.clearPermissions()
+  await open(page)
+  await page.getByRole('button', { name: 'Де я', exact: true }).click()
+  await page.getByRole('searchbox').fill('Садова 1')
+  await page.getByRole('button', { name: /^вулиця Садова, 1 / }).click()
+  await choose(page, 'Садова Соборна', 'вулиця Садова / вулиця Соборна')
+  await page.getByRole('button', { name: 'Поїхали' }).click()
+  await expect(page.getByRole('button', { name: 'Я на місці' })).toBeVisible({ timeout: 50_000 })
+  await expect(page.getByText('місце вже поруч')).toBeVisible({ timeout: 50_000 })
+  await page.waitForTimeout(3000)
+  await expect(sign(page)).toBeVisible()
+  expect(await said(page)).not.toContain('Ви на місці')
+  await page.getByRole('button', { name: 'Я на місці' }).click()
+  await expect(page.getByText('Бережіть себе')).toBeVisible()
+})
+
+test('a false place near by: the person is asked on the way, and decides', async ({ page, context }) => {
+  test.setTimeout(60_000)
+  await open(page, 10, 5)
+  await page.getByRole('button', { name: 'Найближче укриття' }).click()
+  await page.getByRole('button', { name: 'Ведіть мене' }).click()
+  await expect(sign(page)).toBeVisible()
+  const street = await sign(page).locator('strong').innerText()
+  for (let i = 0; i < 24 && !(await page.getByText('Ви справді там?').isVisible()); i++) {
+    await context.setGeolocation(at(10 + i / 100, 1)) // four hundred metres away at once
+    await page.waitForTimeout(1000)
+  }
+  await expect(page.getByText('Ви справді там?')).toBeVisible()
+  await expect(sign(page).locator('strong')).toHaveText(street)
+  await page.getByRole('button', { name: 'Ні, веди далі' }).click()
+  await expect(page.getByText('Ви справді там?')).toHaveCount(0)
+  await expect(sign(page)).toBeVisible()
+})
+
+test('a download that is cut off or forbidden says so in human words', async ({ page }) => {
+  await page.route('**/cities/town.city', async (r) => {
+    const whole = await (await r.fetch()).body()
+    await r.fulfill({ body: whole.subarray(0, whole.length / 2) })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Тестове/ }).click()
+  await expect(page.getByRole('alert')).toContainText("Зв'язок обірвався")
+  await page.unroute('**/cities/town.city')
+  await page.addInitScript(() => { CacheStorage.prototype.open = () => Promise.reject(new DOMException('Access to storage is not allowed', 'SecurityError')) })
+  await page.reload()
+  await page.getByRole('button', { name: /^Тестове/ }).click()
+  await expect(page.getByRole('alert')).toContainText('не дав його зберегти')
+  await page.getByRole('button', { name: 'Назад до карти' }).click()
+  await expect(page.getByRole('application')).toBeVisible()
 })
 
 test('works without any connection after the first visit', async ({ browser }) => {
