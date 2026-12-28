@@ -17,6 +17,7 @@ export type Signal =
 export interface Here extends Point { accuracy: number; by: 'gps' | 'net' | 'steps' | 'speed' | 'hand'; time: number }
 
 const SILENCE = 12_000
+const ASK_AGAIN = 2500
 
 /** Puts together everything that can tell where we are. Nothing of it leaves the phone. */
 export class Locator {
@@ -38,13 +39,16 @@ export class Locator {
     this.timer = setInterval(() => {
       if (this.watching === null) return
       // A phone that lies still may say nothing for long, though all is well: ask again.
-      if (Date.now() - this.heard > 6000) {
+      if (Date.now() - this.heard > ASK_AGAIN) {
         this.heard = Date.now()
         navigator.geolocation.getCurrentPosition((p) => this.fix(p), () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 })
       }
       if (this.signal === 'good' && Date.now() - this.last > SILENCE) this.tell('silent')
     }, 1000)
   }
+
+  /** How the person moves: it says what is possible. */
+  set way(way: 'car' | 'foot') { this.trust.way = way }
 
   close() {
     clearInterval(this.timer)
@@ -168,7 +172,7 @@ export class Locator {
     const g = await ask('step', this.compass)
     if (!this.walking) return // a better place has come meanwhile
     const h: Here = { x: g.x, y: g.y, accuracy: g.spread, by: 'steps', time: Date.now() }
-    this.trust.set(h)
+    this.trust.count(h)
     this.put(h)
   }
 }

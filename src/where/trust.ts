@@ -13,12 +13,15 @@ export type Verdict =
 
 export interface Area { width: number; height: number }
 
-const FAST = 45 // metres a second, 160 km/h: a car, with some to spare
+const FAST = { car: 45, foot: 6 } // metres a second: 160 km/h, or running
 const ASK_AFTER = 15_000 // a steady place for so long may be true
 
 export class Trust {
   private good: Fix | null = null
   private other: Fix[] = [] // places that we did not believe, one after another
+  private began = 0 // when the first of them came
+  /** On foot nobody moves like a car. Until we know, it may be a car. */
+  way: keyof typeof FAST = 'car'
   constructor(private readonly city: Area) {}
 
   get last() { return this.good }
@@ -28,6 +31,9 @@ export class Trust {
     this.good = fix
     this.other = []
   }
+
+  /** Counted by steps: better than nothing, but it does not make the satellites wrong. */
+  count(fix: Fix) { this.good = fix }
 
   /** The person agrees that the satellites are right after all. */
   believe() {
@@ -42,10 +48,12 @@ export class Trust {
     const rough = fix.accuracy > 120
     const was = this.good
     if (was) {
-      const seconds = Math.max(1, (fix.time - was.time) / 1000)
+      // A lie does not become true because it is repeated: what counts is when the other place appeared.
+      const since = this.together(fix) ? this.began : fix.time
+      const seconds = Math.max(1, (since - was.time) / 1000)
       // Both places have their own mistake; it is not a movement.
       const moved = Math.max(0, Math.hypot(fix.x - was.x, fix.y - was.y) - was.accuracy - fix.accuracy)
-      if (moved > FAST * seconds || moved > 1500 + this.far(seconds)) return this.doubt(fix)
+      if (moved > FAST[this.way] * seconds || moved > 1500 + this.far(seconds)) return this.doubt(fix)
     }
     if (rough) return 'rough'
     this.set(fix)
@@ -55,10 +63,15 @@ export class Trust {
   /** After a long silence a person may be anywhere they could have walked or driven slowly. */
   private far(seconds: number) { return seconds * 12 }
 
-  private doubt(fix: Fix): Verdict {
+  /** Does it go on from the last place that we did not believe? */
+  private together(fix: Fix): boolean {
     const before = this.other.at(-1)
-    const together = before && Math.hypot(fix.x - before.x, fix.y - before.y) <= FAST * Math.max(1, (fix.time - before.time) / 1000) + fix.accuracy
-    this.other = together ? [...this.other, fix].slice(-60) : [fix]
-    return fix.time - this.other[0]!.time >= ASK_AFTER && this.other.length >= 4 ? 'waiting' : 'jump'
+    return !!before && Math.hypot(fix.x - before.x, fix.y - before.y) <= FAST[this.way] * Math.max(1, (fix.time - before.time) / 1000) + fix.accuracy
+  }
+
+  private doubt(fix: Fix): Verdict {
+    if (!this.together(fix)) this.began = fix.time
+    this.other = this.together(fix) ? [...this.other, fix].slice(-60) : [fix]
+    return fix.time - this.began >= ASK_AFTER && this.other.length >= 4 ? 'waiting' : 'jump'
   }
 }

@@ -35,6 +35,28 @@ describe('trust in the satellites', () => {
     t.judge(fix(1000, 1000, 0))
     for (let s = 1; s < 60; s++) expect(t.judge(fix(6000 + random() * 9000, 6000 + random() * 9000, s))).toBe('jump')
   })
+  it('a false place near by does not become true with time, but the person is asked', () => {
+    const t = new Trust(city)
+    t.way = 'foot'
+    for (let s = 0; s < 10; s++) expect(t.judge(fix(1000 + s * 1.3, 1000, s))).toBe('good')
+    const said = Array.from({ length: 120 }, (_, s) => t.judge(fix(1000 + s, 1300, 10 + s)))
+    expect(said).not.toContain('good')
+    expect(said.at(-1)).toBe('waiting')
+    expect(t.judge(fix(1100, 1000, 131))).toBe('good') // and the truth is taken at once
+  })
+  it('counted steps do not silence the satellites for ever', () => {
+    const t = new Trust(city)
+    t.way = 'foot'
+    t.judge(fix(1000, 1000, 0))
+    let last = ''
+    for (let s = 1; s < 30; s++) {
+      t.count(fix(1000 + s, 1000, s)) // every step moves the place that we believe
+      last = t.judge(fix(1300 + s, 1000, s + 0.5))
+    }
+    expect(last).toBe('waiting')
+    t.believe()
+    expect(t.judge(fix(1331, 1000, 31))).toBe('good')
+  })
   it('after a long silence one may be far', () => {
     const t = new Trust(city)
     t.judge(fix(1000, 1000, 0))
@@ -122,6 +144,44 @@ describe('the guide', () => {
     expect([1, 2, 3].map(() => g.here({ x: 200, y: 300 }, 8, 1))).toEqual([true, true, false])
     const h = new Guide(route, 'car')
     expect([1, 2, 3, 4].every(() => h.here({ x: 200, y: 60 }, 80, 1))).toBe(true) // the place itself is not exact
+  })
+  it('notices that we go along the route, but back', () => {
+    const g = new Guide(route, 'car')
+    for (let m = 0; m <= 300; m += 10) g.here({ x: m, y: 0 }, 8, 1)
+    let gone = 0
+    for (let m = 300; m > 0 && g.here({ x: m, y: 0 }, 8, 1); m -= 10) gone = 300 - m
+    expect(gone).toBeLessThan(100)
+    // A mistake of twenty metres to and fro is not a way back.
+    const h = new Guide(route, 'foot')
+    for (let m = 0; m <= 500; m++) expect(h.here({ x: Math.max(0, m + (m % 2 ? 20 : -20)), y: 0 }, 20, 1)).toBe(true)
+  })
+  it('does not say that we have come if it only thinks so', () => {
+    const g = new Guide(roads.route({ x: 0, y: 0 }, { x: 80, y: 0 }, 'foot')!, 'foot')
+    for (let s = 0; s < 600; s++) g.coast(1)
+    expect([g.finished, g.waiting, g.next.turn]).toEqual([false, true, 'finish'])
+    expect(g.say()).not.toBe('Ви на місці')
+    g.passed()
+    expect(g.finished).toBe(true)
+  })
+  it('first of all tells to turn round', () => {
+    const g = new Guide(roads.route({ x: 450, y: 0 }, { x: 20, y: 0 }, 'foot', Math.PI / 2)!, 'foot')
+    expect(g.say()).toBe('Розверніться')
+    expect(g.next.turn).toBe('back')
+    g.here({ x: 425, y: 0 }, 8, 5)
+    expect(g.next.turn).toBe('finish')
+  })
+  it('a fast car hears about the turn earlier', () => {
+    const at = (speed: number) => {
+      const g = new Guide(roads.route({ x: 0, y: 0 }, { x: 1000, y: 200 }, 'car')!, 'car')
+      let last = 0
+      for (let m = 0; m < g.next.at; m += speed) {
+        g.here({ x: m, y: 0 }, 8, 1)
+        if (g.say()) last = g.ahead
+      }
+      return last / speed
+    }
+    expect(at(10)).toBeGreaterThan(4)
+    expect(at(25)).toBeGreaterThan(4)
   })
   it('counts metres in Ukrainian', () => {
     expect([1, 200, 1000, 1500, 3000].map((m) => speech({ turn: 'right', street: '', length: 0, at: 0 }, m))).toEqual(['Поверніть праворуч', 'Через 200 метрів поверніть праворуч', 'Через 1 кілометр поверніть праворуч', 'Через 1,5 кілометра поверніть праворуч', 'Через 3 кілометри поверніть праворуч'])
