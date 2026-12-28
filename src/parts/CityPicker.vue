@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { cityList, dropCity, keptCities, type CityCard } from '../cities'
-import { city, enter, opening } from '../state'
+import { cancel, city, enter, opening } from '../state'
 import { plural } from '../words'
 
 const emit = defineEmits<{ close: [] }>()
@@ -23,8 +23,11 @@ const shown = computed(() => list.value
   .sort((a, b) => Number(b.id in kept.value) - Number(a.id in kept.value)))
 const size = (bytes: number) => `${(bytes / 1e6).toLocaleString('uk', { maximumFractionDigits: 1 })} МБ`
 async function pick(c: CityCard, again = false) {
-  if (await enter(c, again)) emit('close')
+  const open = await enter(c, again)
   kept.value = await keptCities()
+  // Without this the person would learn about it only during an alert.
+  if (open && !(c.id in kept.value)) opening.problem = `${c.name} відкрито, але телефон не дав його зберегти: мало місця або приватне вікно. Без інтернету карта не відкриється.`
+  else if (open) emit('close')
 }
 async function drop(c: CityCard) {
   await dropCity(c.id)
@@ -58,6 +61,7 @@ async function drop(c: CityCard) {
             <b>{{ c.name }}</b>
             <span class="soft">{{ opening.id === c.id ? (opening.part ? `Завантажуємо ${Math.round(opening.part * 100)}%` : 'Відкриваємо') : c.id in kept ? 'У телефоні, відкрити' : `Завантажити ${size(c.bytes)}` }}, {{ c.shelters }} {{ plural(c.shelters, 'укриття', 'укриття', 'укриттів') }}</span>
           </button>
+          <button v-if="opening.id === c.id" type="button" class="quiet" @click="cancel">Скасувати</button>
           <template v-if="c.id in kept && !opening.id">
             <button v-if="kept[c.id]! < c.date" type="button" class="quiet" @click="pick(c, true)">Оновити</button>
             <button type="button" class="quiet" :aria-label="`Видалити ${c.name}`" @click="drop(c)">Видалити</button>
