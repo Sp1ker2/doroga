@@ -1,0 +1,26 @@
+/* Road signs of Ukraine: blue with a white line, and yellow for what matters most. */
+:root { --sign: #0050b5; --sign-deep: #003e8f; --yellow: #ffd500; --back: #eceff1; --card: #ffffff; --ink: #141b26; --soft: #566173; --line: #d6dbe2; --field: #eef1f5; --bad: #b3261e; --warn: #fff1c9; --warn-ink: #5a4200; color-scheme: light; }
+[data-theme='dark'] { --sign: #0b57bd; --sign-deep: #08418f; --back: #12181f; --card: #1b232d; --ink: #edf1f6; --soft: #a4afbd; --line: #323d4a; --field: #28323e; --bad: #ff9d94; --warn: #3d3212; --warn-ink: #ffe08a; color-scheme: dark; }
+*, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #app { height: 100%; }
+body { font: 400 16px/1.4 'Geologica Variable', system-ui, sans-serif; background: var(--back); color: var(--ink); -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+button, input { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+button:disabled { cursor: default; opacity: .55; }
+a { color: inherit; }
+ul, ol { list-style: none; }
+h1, h2 { line-height: 1.12; font-weight: 700; text-wrap: balance; }
+:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; box-shadow: 0 0 0 5px #0009; }
+.main { background: var(--sign); color: #fff; font-weight: 600; border-radius: 14px; min-height: 54px; padding: 0 22px; box-shadow: inset 0 0 0 2px #ffffff40; transition: transform .15s, background-color .2s; }
+.main:hover { background: var(--sign-deep); }
+.main:active { transform: scale(.97); }
+.alarm { background: var(--yellow); color: #111; font-weight: 700; box-shadow: inset 0 0 0 2px #0002; }
+.alarm:hover { background: #ffe04d; }
+.quiet { min-height: 48px; padding: 0 16px; border-radius: 14px; background: var(--field); font-weight: 500; }
+.soft { color: var(--soft); }
+.card { background: var(--card); border-radius: 22px; box-shadow: 0 6px 28px #0003; }
+.sheet-enter-active, .sheet-leave-active { transition: transform .35s cubic-bezier(.2, .9, .25, 1), opacity .25s; }
+.sheet-enter-from, .sheet-leave-to { transform: translateY(60px); opacity: 0; }
+.sign-enter-active, .sign-leave-active { transition: transform .35s cubic-bezier(.2, 1.2, .35, 1), opacity .2s; }
+.sign-enter-from, .sign-leave-to { transform: translateY(-70px); opacity: 0; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
