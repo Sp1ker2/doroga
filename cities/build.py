@@ -14,6 +14,7 @@ import subprocess
 import sys
 from array import array
 from concurrent.futures import ProcessPoolExecutor
+from itertools import pairwise
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -32,9 +33,12 @@ SPEED = [100, 80, 55, 50, 45, 30, 15, 0, 0, 12]  # km/h, really and not by the s
 
 WATER, GREEN, BUILDING = 0, 1, 2
 RAIL, STREAM = 0, 1
-SHELTER, METRO, PARKING, PHARMACY, HOSPITAL, DRINK, FUEL, HELP = range(8)
+SHELTER, METRO, PARKING, PHARMACY, HOSPITAL, DRINK, FUEL, HELP, TOWN = range(9)
 
 NO = {"no", "private", "customers", "delivery", "permit", "military"}
+TOWNS = {"city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood"}
+POSTS = {"bollard", "block", "jersey_barrier", "cycle_barrier", "motorcycle_barrier", "debris", "log", "chain", "turnstile", "full-height_turnstile", "kissing_gate", "stile"}
+GATES = {"gate", "lift_gate", "swing_gate", "sliding_gate", "sliding_beam"}
 
 
 class Writer:
@@ -90,6 +94,8 @@ def place_kind(tags) -> int | None:
         or tags.get("amenity") == "bomb_shelter"
     ):
         return SHELTER
+    if tags.get("place") in TOWNS:
+        return TOWN
     amenity = tags.get("amenity")
     if tags.get("railway") == "subway_entrance" or (tags.get("station") == "subway" and tags.get("railway") == "station"):
         return METRO
@@ -98,6 +104,13 @@ def place_kind(tags) -> int | None:
     if re.search("незламн", called(tags), re.I):
         return HELP
     return {"pharmacy": PHARMACY, "hospital": HOSPITAL, "clinic": HOSPITAL, "drinking_water": DRINK, "water_point": DRINK, "fuel": FUEL}.get(amenity)
+
+
+def is_shut(tags) -> bool:
+    """A car cannot pass here, whatever the road itself says."""
+    may = next((tags[k] for k in ("motorcar", "motor_vehicle", "vehicle", "access") if k in tags), "")
+    barrier = tags.get("barrier")
+    return (barrier in POSTS and may not in {"yes", "permissive", "destination"}) or (barrier in GATES and (may in NO or tags.get("locked") == "yes"))
 
 
 def road(tags) -> tuple[int, int] | None:
@@ -184,16 +197,83 @@ def parts(edges: list, bit: int, size: int) -> list[int]:
 
 def forbid_islands(edges: list, size: int) -> None:
     """A yard behind a fence is not connected to the city: nobody can be led from there."""
-    for bit in (FOOT, FORWARD | BACK):
-        part = parts(edges, bit, size)
-        length: dict[int, int] = {}
-        for e in edges:
-            if e["flags"] & bit:
-                length[part[e["a"]]] = length.get(part[e["a"]], 0) + 1
-        most = max(length.values(), default=0)
-        for e in edges:
-            if e["flags"] & bit and length[part[e["a"]]] < most * 0.02:
-                e["flags"] &= ~bit
+    part = parts(edges, FOOT, size)
+    length: dict[int, int] = {}
+    for e in edges:
+        if e["flags"] & FOOT:
+            length[part[e["a"]]] = length.get(part[e["a"]], 0) + 1
+    most = max(length.values(), default=0)
+    for e in edges:
+        if e["flags"] & FOOT and length[part[e["a"]]] < most * 0.02:
+            e["flags"] &= ~FOOT
+    # A car needs more: a one-way street into a yard lets it in but not out.
+    part = circles(edges, size)
+    count: dict[int, int] = {}
+    for e in edges:
+        if e["flags"] & (FORWARD | BACK) and part[e["a"]] == part[e["b"]]:
+            count[part[e["a"]]] = count.get(part[e["a"]], 0) + 1
+    main = max(count, key=lambda k: count[k], default=-1)
+    for e in edges:
+        if part[e["a"]] != main or part[e["b"]] != main:
+            e["flags"] &= ~(FORWARD | BACK)
+
+
+def circles(edges: list, size: int) -> list[int]:
+    """Parts where one can drive from everywhere to everywhere and back (Tarjan)."""
+    out: list[list[int]] = [[] for _ in range(size)]
+    for e in edges:
+        if e["flags"] & FORWARD:
+            out[e["a"]].append(e["b"])
+        if e["flags"] & BACK:
+            out[e["b"]].append(e["a"])
+    seen, low, part = [0] * size, [0] * size, [-1] * size
+    turn = 0
+    path: list[int] = []
+    for start in range(size):
+        if seen[start]:
+            continue
+        turn += 1
+        seen[start] = low[start] = turn
+        path.append(start)
+        work = [(start, iter(out[start]))]
+        while work:
+            node, rest = work[-1]
+            for to in rest:
+                if not seen[to]:
+                    turn += 1
+                    seen[to] = low[to] = turn
+                    path.append(to)
+                    work.append((to, iter(out[to])))
+                    break
+                if part[to] < 0:
+                    low[node] = min(low[node], seen[to])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == seen[node]:
+                    while part[node] < 0:
+                        part[path.pop()] = node
+    return part
+
+
+def groups(points: list[tuple[int, int]]) -> list[list[int]]:
+    """Every village has its Садова: points that are far from the others are another street."""
+    cells: dict[tuple[int, int], list[int]] = {}
+    for i, (x, y) in enumerate(points):
+        cells.setdefault((x // 700, y // 700), []).append(i)
+    out = []
+    while cells:
+        queue = [next(iter(cells))]
+        found = cells.pop(queue[0])
+        while queue:
+            x, y = queue.pop()
+            for near in [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]:
+                if near in cells:
+                    found += cells.pop(near)
+                    queue.append(near)
+        out.append(found)
+    return out
 
 
 PREFIX = r"\b(вулиця|вулиці|вул|проспект|просп|пр-т|пр|бульвар|бульв|б-р|площа|пл|провулок|пров|узвіз|шосе|набережна|майдан|м|місто)\b\.?"
@@ -209,8 +289,15 @@ def bare(street: str) -> str:
 class Addresses:
     """Finds a house by its address, or says that it cannot."""
 
-    def __init__(self, houses: dict, names: list[str]):
-        self.streets = {bare(names[i]): numbers for i, numbers in houses.items()}
+    def __init__(self, houses: list[tuple[int, dict]], names: list[str], middle: tuple[int, int] = (0, 0), far: float = math.inf):
+        self.streets: dict[str, list[dict]] = {}
+        # A list of a city means the street of the city and not of a village near it.
+        away = [min(math.dist(at, middle) for at in numbers.values()) for _, numbers in houses]
+        nearest: dict[str, float] = {}
+        for i in sorted(range(len(houses)), key=lambda i: away[i]):
+            name = bare(names[houses[i][0]])
+            if away[i] <= min(far, nearest.setdefault(name, away[i]) + 1500):
+                self.streets.setdefault(name, []).append(houses[i][1])
         self.last: dict[str, list] = {}
         for name in self.streets:
             if name:
@@ -224,11 +311,12 @@ class Addresses:
             if len(same) != 1:
                 return None
             name = same[0]
-        numbers = self.streets[name]
         plain = re.match(r"\d+", number)
         if not plain:
             return None
-        return numbers.get(number) or numbers.get(plain[0]) or self.between(numbers, int(plain[0]))
+        every = self.streets[name]
+        exact = next((n[k] for k in (number, plain[0]) for n in every if k in n), None)
+        return exact or next((at for n in every if (at := self.between(n, int(plain[0])))), None)
 
     @staticmethod
     def between(numbers: dict, n: int) -> tuple[int, int] | None:
@@ -276,7 +364,9 @@ class City:
         self.areas: list = []
         self.lines: list = []
         self.places: list = []
-        self.houses: dict = {}
+        self.addresses: dict[int, list] = {}
+        self.shut: set[int] = set()  # nodes that a car cannot pass
+        self.metro: list = []  # pieces of the underground: a line and whether it is in a tunnel
         self.unknown = 0  # shelters whose address is not on the map
         self.sources: list = []
         self.bans: list = []  # turns that the signs forbid: from a way, over a node, to a way
@@ -295,6 +385,8 @@ class City:
             elif not len(tags):
                 continue
             elif o.is_node():
+                if is_shut(tags):
+                    self.shut.add(o.id)
                 self.point(tags, self.xy(o.location.lon, o.location.lat))
             elif o.is_way():
                 self.way(o, tags)
@@ -315,6 +407,8 @@ class City:
 
     def way(self, o, tags) -> None:
         kind = road(tags)
+        if tags.get("railway") in {"subway", "light_rail"}:
+            self.metro.append(([self.xy(n.lon, n.lat) for n in o.nodes if n.location.valid()], tags.get("tunnel", "no") != "no"))
         line = RAIL if tags.get("railway") in {"rail", "light_rail"} and "service" not in tags else STREAM if tags.get("waterway") in {"river", "stream", "canal"} else None
         if kind is None and line is None:
             return
@@ -379,16 +473,44 @@ class City:
             return
         kind = place_kind(tags)
         if kind is not None:
+            if kind == TOWN and not called(tags):
+                return
             about = tags.get("name:uk") or tags.get("name") or tags.get("description") or ""
             seats = re.sub(r"\D.*", "", tags.get("capacity", ""))[:5]
             self.places.append((kind, at, self.names(about[:90]), int(seats or 0), tags.get("wheelchair") == "yes"))
         street, number = tags.get("addr:street"), tags.get("addr:housenumber")
         if street and number and len(number) < 12:
-            self.houses.setdefault(self.names(street), {}).setdefault(number.replace(" ", "").upper(), at)
+            self.addresses.setdefault(self.names(street), []).append((number.replace(" ", "").upper(), at))
+
+    @property
+    def houses(self) -> list[tuple[int, dict]]:
+        """Streets with their houses. The same name in two villages is two streets."""
+        out = []
+        for name, list_ in self.addresses.items():
+            for group in groups([at for _, at in list_]):
+                numbers: dict = {}
+                for i in group:
+                    numbers.setdefault(*list_[i])
+                out.append((name, numbers))
+        return out
+
+    def underground(self, at: tuple[int, int]) -> bool:
+        """Half of the metro of Kyiv runs in the open: a station there protects from nothing."""
+        best, deep = 300.0, False
+        for points, tunnel in self.metro:
+            for (ax, ay), (bx, by) in pairwise(points):
+                dx, dy = bx - ax, by - ay
+                size = dx * dx + dy * dy
+                t = max(0.0, min(1.0, ((at[0] - ax) * dx + (at[1] - ay) * dy) / size)) if size else 0.0
+                far = math.dist(at, (ax + dx * t, ay + dy * t))
+                if far < best:
+                    best, deep = far, tunnel
+        return deep
 
     def official(self, lists: list[dict]) -> list[dict]:
         """Adds the shelters that the city itself has published. Returns whose lists these are."""
-        book = Addresses(self.houses, self.names.list)
+        self.places = [p for p in self.places if p[0] != METRO or self.underground(p[1])]
+        book = Addresses(self.houses, self.names.list, (self.w // 2, self.h // 2), self.h * 0.35)
         sources = []
         for x in lists:
             count = 0
@@ -407,7 +529,7 @@ class City:
                 where = f"{s['street']}, {s['house']}".strip(", ") if s["street"] else re.sub(r"^\d{5},?\s*", "", s["address"])
                 kind = s["kind"] if re.search("[а-яії]{4}", s["kind"], re.I) else "Укриття"
                 metro = "метро" in kind.lower()
-                name = f"{kind[0].upper()}{kind[1:]}, {where}".strip(", ")[:90]
+                name = (where if where.lower().startswith(kind.lower()) else f"{kind[0].upper()}{kind[1:]}, {where}").strip(", ")[:90]
                 self.places.append((METRO if metro else SHELTER, at, self.names(name), min(s["seats"], 20000), s["wheels"]))
                 count += 1
             if count:
@@ -431,8 +553,12 @@ class City:
                 if nodes[i][0] in number:
                     a, b = number[nodes[start][0]], number[nodes[i][0]]
                     points = simplify([p for _, p in nodes[start : i + 1]], 1)
+                    if any(ref in self.shut for ref, _ in nodes[start + 1 : i]):
+                        flags_here = flags & ~(FORWARD | BACK)
+                    else:
+                        flags_here = flags
                     if a != b or len(points) > 2:
-                        edges.append({"kind": kind, "flags": flags, "name": name, "a": a, "b": b, "points": points, "way": way})
+                        edges.append({"kind": kind, "flags": flags_here, "name": name, "a": a, "b": b, "points": points, "way": way})
                     start = i
         forbid_islands(edges, len(order))
         edges = [e for e in edges if e["flags"] & (FOOT | FORWARD | BACK)]
@@ -500,7 +626,8 @@ class City:
             out["places"].put(name)
             out["places"].put(seats)
             out["places"].put(int(wheels))
-        for street, numbers in self.houses.items():
+        houses = self.houses
+        for street, numbers in houses:
             w = out["houses"]
             w.put(street)
             w.put(len(numbers))
@@ -511,7 +638,7 @@ class City:
                 w.data += text
                 w.line([at], x, y)
                 x, y = at
-        count = {"nodes": len(nodes), "edges": len(edges), "turns": len(self.turns), "areas": len(self.areas), "lines": sum(len(p) > 1 for _, p in self.lines), "places": len(places), "houses": len(self.houses)}
+        count = {"nodes": len(nodes), "edges": len(edges), "turns": len(self.turns), "areas": len(self.areas), "lines": sum(len(p) > 1 for _, p in self.lines), "places": len(places), "houses": len(houses)}
         sections = {k: bytes(w.data) for k, w in out.items()}
         sections["names"] = "\n".join(self.names.list).encode()
         head = {

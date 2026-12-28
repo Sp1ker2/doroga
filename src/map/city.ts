@@ -1,6 +1,6 @@
 /** Reads the file of a city. See cities/build.py for how it is written. */
 export const Flag = { foot: 1, forward: 2, back: 4, steps: 8, tunnel: 16, bridge: 32, round: 64 } as const
-export const Kind = { shelter: 0, metro: 1, parking: 2, pharmacy: 3, hospital: 4, drink: 5, fuel: 6, help: 7 } as const
+export const Kind = { shelter: 0, metro: 1, parking: 2, pharmacy: 3, hospital: 4, drink: 5, fuel: 6, help: 7, town: 8 } as const
 
 export interface Head {
   id: string; name: string; date: string; west: number; south: number; scale: number; w: number; h: number; speed: number[]
