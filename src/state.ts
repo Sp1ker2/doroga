@@ -1,6 +1,6 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { ask } from './brain'
-import { loadCity, openCity, type CityCard } from './cities'
+import { cancelled, loadCity, openCity, Told, type CityCard } from './cities'
 import { Kind, place, type Head, type Place } from './map/city'
 import type { Point, Route, Way } from './map/roads'
 import type { Found } from './map/search'
@@ -34,6 +34,10 @@ export const going = shallowRef<{ guide: Guide; turn: number } | null>(null)
 export const arrived = ref(false)
 export const stepping = ref(false) // we count steps
 let locator: Locator | null = null
+let trail: Here | null = null // where we were some metres ago
+let course: { angle: number; time: number } | null = null // where we are going, from the north
+/** The direction in which the person has just moved. */
+const heading_ = () => (course && Date.now() - course.time < 60_000 ? course.angle : null)
 let after: (() => void) | null = null // what the person wanted before we asked where they are
 let look = 0
 let screenLock: WakeLockSentinel | null = null
@@ -41,13 +45,16 @@ let screenLock: WakeLockSentinel | null = null
 export const lastCity = () => read('doroga-city')
 export const sure = computed(() => here.value?.by === 'gps' && signal.value === 'good')
 
+let stopLoading: AbortController | null = null
+export const cancel = () => stopLoading?.abort(cancelled)
+
 export async function enter(card: Pick<CityCard, 'id'> & Partial<CityCard>, again = false): Promise<boolean> {
   Object.assign(opening, { id: card.id, part: 0, problem: '' })
   try {
     let file = again ? null : await openCity(card.id)
     if (!file) {
       if (!card.bytes) return false
-      file = await loadCity(card as CityCard, (p) => (opening.part = p))
+      file = await loadCity(card as CityCard, (p) => (opening.part = p), (stopLoading = new AbortController()).signal)
     }
     const opened = await ask('open', file)
     leave()
@@ -63,7 +70,7 @@ export async function enter(card: Pick<CityCard, 'id'> & Partial<CityCard>, agai
     if (right?.state === 'granted') locator.listen()
     return true
   } catch (e) {
-    opening.problem = e instanceof TypeError ? "Немає зв'язку. Щоб завантажити місто, потрібен інтернет." : (e as Error).message
+    if (e !== cancelled) opening.problem = e instanceof Told ? e.message : 'Не вдалося відкрити місто. Спробуйте ще раз.'
     return false
   } finally {
     opening.id = ''
@@ -75,6 +82,7 @@ export function leave() {
   locator?.close()
   locator = null
   here.value = target.value = route.value = city.value = null
+  trail = course = fixed = null
   shelters.value = []
   signal.value = 'off'
   sheet.value = 'none'
@@ -123,7 +131,7 @@ export async function plan(): Promise<void> {
   const [to, from, mine] = [target.value, here.value, ++look]
   if (!to || !from) return
   busy.value = true
-  const found = await ask('route', spot(from), spot(to), way.value).catch(() => null)
+  const found = await ask('route', spot(from), spot(to), way.value, way.value === 'car' ? heading_() : null).catch(() => null)
   if (mine !== look) return // another one was asked since
   busy.value = false
   route.value = found
@@ -133,6 +141,7 @@ watch(way, (w) => {
   write('doroga-way', w)
   if (sheet.value === 'route') void plan()
 })
+watch(signal, (now) => now === 'asking' && going.value && say('GPS показує інше місце. Погляньте на екран'))
 watch(voice, (v) => write('doroga-voice', v ? 'on' : 'off'))
 
 export const hide = () => placed(async () => {
@@ -166,7 +175,9 @@ export function start(on: Way) {
   going.value = { guide: new Guide(route.value, on), turn: 0 }
   arrived.value = false
   sheet.value = 'none'
-  told = Date.now()
+  told = before = Date.now()
+  quiet = false
+  if (locator) locator.way = on
   listen()
   // The compass and the steps may be asked for only right after a touch.
   void locator?.sense().then((ok) => (stepping.value = ok && on === 'foot'))
@@ -178,6 +189,7 @@ export function start(on: Way) {
 
 export function stop() {
   clearInterval(tick)
+  if (locator) locator.way = 'car' // nobody has told us how they move
   going.value = null
   stepping.value = false
   void screenLock?.release().catch(() => {})
@@ -188,7 +200,8 @@ export function stop() {
 function beat() {
   const g = going.value
   if (!g) return
-  const silent = Date.now() - told > (g.guide.way === 'car' ? 4000 : 9000)
+  // Whoever stood when the news stopped is perhaps still standing at the lights.
+  const silent = Date.now() - told > (g.guide.way === 'car' ? (quiet ? 12_000 : 4500) : 9000)
   // On foot counted steps are better than guessing by the speed.
   if (silent && !(g.guide.way === 'foot' && stepping.value)) {
     g.guide.coast(1)
@@ -211,8 +224,23 @@ function show() {
 }
 
 let before = 0
+let quiet = false // the last news said that we stand
+let fixed: Here | null = null
 function moved(h: Here) {
+  if (h.by === 'gps') {
+    if (fixed) quiet = Math.hypot(h.x - fixed.x, h.y - fixed.y) < 1.5 * Math.max(1, (h.time - fixed.time) / 1000)
+    fixed = h
+  }
   here.value = h
+  if (h.by === 'hand') trail = course = null
+  if (h.by === 'gps' || h.by === 'steps') {
+    if (!trail) trail = h
+    const [dx, dy] = [h.x - trail.x, h.y - trail.y]
+    if (Math.hypot(dx, dy) > Math.max(15, h.accuracy * 1.2)) {
+      course = { angle: Math.atan2(dx, dy), time: h.time }
+      trail = h
+    }
+  }
   const g = going.value
   if (!g || h.by === 'speed') return
   const seconds = before ? (h.time - before) / 1000 : 0
@@ -228,12 +256,12 @@ async function again(on: Way) {
   const g = going.value
   if (!to || !from || busy.value) return
   busy.value = true
-  const found = await ask('route', spot(from), spot(to), on).catch(() => null)
+  const found = await ask('route', spot(from), spot(to), on, heading_()).catch(() => null)
   busy.value = false
   if (!found || going.value?.guide !== g?.guide) return
   route.value = found
   going.value = { guide: new Guide(found, on), turn: 0 }
-  say('Маршрут змінено')
+  say(found.steps[0]!.turn === 'back' ? 'Ви рухаєтеся в інший бік' : 'Маршрут змінено')
   show()
 }
 

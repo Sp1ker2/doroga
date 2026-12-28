@@ -45,6 +45,12 @@ watch([city, canvas], ([c, el]) => {
   paint()
 }, { flush: 'post' })
 
+/** Where on the screen there is room for the arrow, between the sign and the panel. */
+function free(): number {
+  const [top, bottom] = ['.sign', '.foot'].map((s) => document.querySelector(s)?.getBoundingClientRect())
+  if (!top || !bottom || bottom.top <= top.bottom) return 0.66
+  return (top.bottom * 0.3 + bottom.top * 0.7) / innerHeight
+}
 function paint() {
   if (!map) return
   const [h, g] = [here.value, going.value?.guide]
@@ -55,7 +61,7 @@ function paint() {
     here: h && on ? { x: on.x, y: on.y, accuracy: h.accuracy, sure: s.sure.value, heading: g ? g.heading : facing.value } : null,
     route: route.value, walked: g?.along ?? 0, pin: chosen.value === null ? target.value : null, places: city.value?.places ?? [], kinds, chosen: chosen.value,
   })
-  map.focus = g ? 0.66 : 0.5
+  map.focus = g ? free() : 0.5
   if (view.follow && on) {
     if (g) map.fly({ x: on.x, y: on.y, scale: g.way === 'car' ? (g.ahead < 250 ? 1.1 : 0.6) : 1.8, bearing: (g.heading * Math.PI) / 180 }, 950)
     else if (sheet.value === 'none') map.fly({ x: on.x, y: on.y, scale: Math.max(map.camera.scale, 0.8) })
@@ -186,7 +192,7 @@ const noList = computed(() => list.value.reduce((n, x) => n + x.count, 0) < 5) /
         <p v-else-if="problem" class="wrong" role="alert">{{ problem }}</p>
         <ol>
           <li v-for="(h, i) in shelters" :key="h.place.id"><button type="button" :aria-pressed="chosen === h.place.id" @click="s.aim(i)">
-            <b>{{ minutes(h.route.seconds) }}</b><span>{{ h.place.name || placeName[h.place.kind] }}<small class="soft">{{ distance(h.route.length) }}<template v-if="h.place.kind !== Kind.shelter">, {{ placeName[h.place.kind] }}</template><template v-if="h.place.seats">, {{ h.place.seats }} {{ plural(h.place.seats, 'місце', 'місця', 'місць') }}</template><template v-if="h.place.wheels">, можна візком</template></small></span>
+            <b>{{ minutes(h.route.seconds) }}</b><span>{{ h.place.name || placeName[h.place.kind] }}<small class="soft">{{ distance(h.route.length) }}<template v-if="h.place.kind !== Kind.shelter && h.place.name">, {{ placeName[h.place.kind] }}</template><template v-if="h.place.seats">, {{ h.place.seats }} {{ plural(h.place.seats, 'місце', 'місця', 'місць') }}</template><template v-if="h.place.wheels">, можна візком</template></small></span>
           </button></li>
         </ol>
         <button v-if="route" type="button" class="main alarm" @click="s.start('foot')">Ведіть мене</button>
@@ -236,5 +242,6 @@ li button:hover { background: var(--field); } li [aria-pressed='true'] { backgro
 .done { padding: 14px 16px; font-size: 18px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .osm { position: absolute; z-index: 1; right: 6px; bottom: 3px; font-size: 11px; color: var(--ink); background: color-mix(in srgb, var(--card) 75%, transparent); padding: 1px 6px; border-radius: 6px; text-decoration: none; }
 @media (min-width: 760px) { header, .state, .panel, .bottom { width: 420px; right: auto; left: 16px; } .slim { left: 16px; } }
+@media (max-width: 380px) and (min-height: 481px) { .tools:not(.driving) { top: auto; bottom: 112px; translate: none; } }
 @media (max-height: 480px) { .tools { top: 10px; translate: none; grid-auto-flow: column; } header { width: calc(100% - 250px); } .state { width: calc(50% - 20px); } .panel { left: auto; right: 10px; width: 46vw; max-height: calc(100% - 20px); } .bottom { width: 50vw; } .tools.driving { top: auto; bottom: 10px; left: 10px; right: auto; } }
 </style>

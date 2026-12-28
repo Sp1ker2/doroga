@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { going, passed, signal, stepping, stop, voice } from '../state'
+import { believe, going, passed, refuse, signal, stepping, stop, voice } from '../state'
 import { distance, minutes, turnText } from '../words'
 import TurnIcon from './TurnIcon.vue'
 
@@ -9,20 +9,25 @@ const now = computed(() => {
   return { next: g.next, after: g.after, ahead: g.ahead, left: g.left, seconds: g.seconds, waiting: g.waiting, part: 1 - g.left / Math.max(1, g.route.length), way: g.way }
 })
 const blind = computed(() => signal.value !== 'good')
-const how = computed(() => now.value.way === 'foot' && stepping.value ? 'GPS немає: рахуємо ваші кроки' : now.value.waiting ? 'GPS немає: чекаємо на вас біля повороту' : 'GPS немає: ведемо за швидкістю')
+const how = computed(() => now.value.way === 'foot' && stepping.value ? 'GPS немає: рахуємо ваші кроки' : now.value.waiting ? (now.value.next.turn === 'finish' ? 'GPS немає: місце вже поруч' : 'GPS немає: чекаємо на вас біля повороту') : 'GPS немає: ведемо за швидкістю')
 </script>
 
 <template>
   <div class="sign" aria-live="polite">
     <Transition name="turn" mode="out-in"><TurnIcon :key="now.next.at" class="arrow" :turn="now.next.turn" /></Transition>
-    <p class="what"><b>{{ distance(now.ahead) }}</b><span>{{ turnText(now.next) }}</span><strong v-if="now.next.street">{{ now.next.street }}</strong></p>
+    <p class="what"><b v-if="now.next.at || now.ahead">{{ distance(now.ahead) }}</b><span>{{ turnText(now.next, now.ahead) }}</span><strong v-if="now.next.street">{{ now.next.street }}</strong></p>
     <p v-if="now.after && now.next.length < 150" class="then">Потім <TurnIcon :turn="now.after.turn" /> <span>{{ turnText(now.after).toLowerCase() }}</span></p>
     <i class="bar" :style="{ transform: `scaleX(${now.part})` }"></i>
   </div>
   <div class="foot card">
-    <template v-if="blind">
+    <template v-if="signal === 'asking'">
+      <p class="blind">GPS упевнено показує інше місце. Ви справді там?</p>
+      <button type="button" class="main half" @click="believe">Так, я там</button>
+      <button type="button" class="quiet half" @click="refuse">Ні, веди далі</button>
+    </template>
+    <template v-else-if="blind">
       <p class="blind">{{ how }}</p>
-      <button type="button" class="main alarm" :class="{ calls: now.waiting }" @click="passed">{{ now.next.turn === 'finish' ? 'Я на місці' : 'Проїхали поворот' }}</button>
+      <button type="button" class="main alarm" :class="{ calls: now.waiting }" @click="passed">{{ now.next.turn === 'finish' ? 'Я на місці' : now.way === 'foot' ? 'Поворот позаду' : 'Проїхали поворот' }}</button>
     </template>
     <p class="left"><b>{{ minutes(now.seconds) }}</b> <span>{{ distance(now.left) }}</span></p>
     <button type="button" class="quiet" :aria-pressed="voice" @click="voice = !voice">{{ voice ? 'Голос увімкнено' : 'Без голосу' }}</button>
@@ -41,7 +46,7 @@ const how = computed(() => now.value.way === 'foot' && stepping.value ? 'GPS н�
 .turn-enter-active, .turn-leave-active { transition: transform .25s, opacity .2s; } .turn-enter-from { transform: scale(.5); opacity: 0; } .turn-leave-to { transform: translateX(-30px); opacity: 0; }
 .foot { position: absolute; z-index: 3; bottom: max(10px, env(safe-area-inset-bottom)); left: 10px; right: 10px; max-width: 560px; margin: 0 auto; padding: 12px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .left { flex: 1; white-space: nowrap; } .left b { font-size: 24px; margin-right: 6px; }
-.blind { flex: 1 1 100%; font-size: 15px; }
+.half { flex: 1 1 40%; min-height: 54px; } .blind { flex: 1 1 100%; font-size: 15px; }
 .alarm { flex: 1 1 100%; font-size: 18px; } .calls { animation: call 1s ease-in-out infinite alternate; }
 @keyframes call { to { box-shadow: 0 0 0 6px #ffd50055; } }
 @media (max-width: 380px) { .foot .quiet { flex: 1; padding: 0 8px; font-size: 15px; } .left { flex: 1 1 100%; } }

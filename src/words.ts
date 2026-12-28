@@ -38,7 +38,7 @@ const turns: Record<Turn, string> = {
   round: 'На колі', steps: 'Сходами', under: 'Підземним переходом', finish: 'Ви на місці',
 }
 const nth = ['', 'перший', 'другий', 'третій', 'четвертий', "п'ятий", 'шостий']
-export const turnText = (s: Step) => (s.turn === 'round' ? `На колі ${nth[Math.min(s.exit ?? 1, 6)]} з'їзд` : turns[s.turn])
+export const turnText = (s: Step, ahead = 0) => (s.turn === 'finish' && ahead > 30 ? 'До місця призначення' : s.turn === 'round' ? `На колі ${nth[Math.min(s.exit ?? 1, 6)]} з'їзд` : turns[s.turn])
 
 /** What the voice says about a turn that is so many metres ahead. */
 export function speech(step: Step, ahead: number): string {

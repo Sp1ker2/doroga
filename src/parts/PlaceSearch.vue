@@ -2,6 +2,7 @@
 import { onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { ask } from '../brain'
 import type { Found } from '../map/search'
+import { here } from '../state'
 
 defineProps<{ label: string; hint: string }>()
 const emit = defineEmits<{ pick: [Found] }>()
@@ -11,7 +12,7 @@ const input = useTemplateRef('input')
 let turn = 0
 watch(text, async (t) => {
   const mine = ++turn
-  const list = t.trim().length > 1 ? await ask('find', t) : []
+  const list = t.trim().length > 1 ? await ask('find', t, here.value && { x: here.value.x, y: here.value.y }) : []
   if (mine === turn) found.value = list
 })
 onMounted(() => input.value?.focus())
