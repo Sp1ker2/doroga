@@ -155,6 +155,31 @@ test('home and the last places are remembered in the phone', async ({ page }) =>
   await expect(page.getByRole('list', { name: 'Ваші місця' })).toHaveCount(0)
 })
 
+test('a place is sent by a link and opens on another phone', async ({ page, browser }) => {
+  await page.addInitScript(() => Object.assign(window, { sent: '' }) && Object.defineProperty(navigator, 'share', { value: async (d: ShareData) => { Object.assign(window, { sent: d.text }) } }))
+  await open(page)
+  await expect(page.getByText('Шукаємо, де ви')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Куди їдемо?' }).click()
+  await page.getByRole('button', { name: 'Надіслати, де я' }).click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { sent: string }).sent)).toMatch(/^Я тут: .+, Тестове\. http.+#town\/50\.\d{5}\/30\.\d{5}$/)
+  const link = (await page.evaluate(() => (window as unknown as { sent: string }).sent)).split(' ').at(-1)!
+
+  const other = await (await browser.newContext({ serviceWorkers: 'block' })).newPage()
+  const asked: string[] = []
+  other.on('request', (r) => asked.push(r.url()))
+  await other.goto(link)
+  await expect(other.getByRole('status')).toContainText('Вам надіслали місце на карті')
+  await other.getByRole('button', { name: /^Тестове/ }).click()
+  await expect(other.getByRole('region', { name: 'Маршрут' })).toBeVisible()
+  expect(new URL(other.url()).hash).toBe('')
+  expect(asked.filter((u) => /50\.4|30\.3/.test(u.replace(/#.*/, '')))).toEqual([])
+  // The city is in the phone now: the next link opens at once.
+  await other.goto('about:blank')
+  await other.goto(link)
+  await expect(other.getByRole('region', { name: 'Маршрут' })).toBeVisible()
+  await other.context().close()
+})
+
 test('a computer that stands still has not lost anything', async ({ page }) => {
   await open(page)
   await page.waitForTimeout(16_000)

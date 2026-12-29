@@ -10,9 +10,10 @@ import PlaceSearch from './parts/PlaceSearch.vue'
 import * as s from './state'
 import { dark, toggleTheme } from './theme'
 import { same } from './kept'
+import { readLink } from './link'
 import { ago, distance, minutes, plural, wayName } from './words'
 
-const { city, sheet, here, signal, away, target, way, route, shelters, chosen, problem, busy, kinds, going, arrived, facing, opening, kept } = s
+const { city, sheet, here, signal, away, target, way, route, shelters, chosen, problem, busy, kinds, going, arrived, facing, opening, kept, sent } = s
 const picking = ref(false)
 const ready = ref(false)
 const canvas = useTemplateRef('canvas')
@@ -21,11 +22,20 @@ let map: View | null = null
 const clock = setInterval(() => (view.now = Date.now()), 10_000)
 
 onMounted(async () => {
-  const id = s.lastCity()
+  addEventListener('hashchange', linked)
+  const id = s.asked.value?.city ?? s.lastCity()
   if (!id || !(await s.enter({ id }))) picking.value = true
   ready.value = true
 })
-onBeforeUnmount(() => (clearInterval(clock), map?.close()))
+onBeforeUnmount(() => (clearInterval(clock), removeEventListener('hashchange', linked), map?.close()))
+/** A link was opened while the map is already here. */
+async function linked() {
+  s.asked.value = readLink(location.hash)
+  const spot = s.asked.value
+  if (!spot) return
+  if (city.value?.head.id === spot.city) await s.meet()
+  else picking.value = !(await s.enter({ id: spot.city }))
+}
 
 watch([city, canvas], ([c, el]) => {
   map?.close()
@@ -164,6 +174,7 @@ const noList = computed(() => list.value.reduce((n, x) => n + x.count, 0) < 5) /
         <div class="kinds" role="group" aria-label="Показати на карті">
           <button v-for="k in extra" :key="k" type="button" class="quiet" :aria-pressed="kinds.has(k)" @click="kinds.has(k) ? kinds.delete(k) : kinds.add(k)">{{ ['', '', 'Паркінги', 'Аптеки', 'Лікарні', 'Вода', 'Заправки'][k] }}</button>
         </div>
+        <button v-if="here" type="button" class="quiet" @click="s.sendMe">{{ sent || 'Надіслати, де я' }}</button>
         <button type="button" class="quiet" @click="close">Закрити</button>
       </section>
 
@@ -183,7 +194,7 @@ const noList = computed(() => list.value.reduce((n, x) => n + x.count, 0) < 5) /
         <p v-else-if="route" class="sum"><b>{{ minutes(route.seconds) }}</b> {{ distance(route.length) }}</p>
         <button v-if="route" type="button" class="main" :disabled="busy" @click="s.start(way)">Поїхали</button>
         <button v-else-if="!here" type="button" class="main" @click="s.lead">Прокласти маршрут</button>
-        <div class="kinds" role="group" aria-label="Запам'ятати це місце як"><button v-for="(title, own) in ({ home: 'Дім', work: 'Робота' } as const)" :key="own" type="button" class="quiet" :aria-pressed="!!kept[own] && same(kept[own], target)" @click="s.call(own)">{{ title }}</button></div>
+        <div class="kinds" role="group" aria-label="Запам'ятати це місце як"><button v-for="(title, own) in ({ home: 'Дім', work: 'Робота' } as const)" :key="own" type="button" class="quiet" :aria-pressed="!!kept[own] && same(kept[own], target)" @click="s.call(own)">{{ title }}</button><button type="button" class="quiet" @click="s.sendTarget">{{ sent || 'Надіслати' }}</button></div>
         <button type="button" class="quiet" @click="close">Закрити</button>
       </section>
 
@@ -204,7 +215,7 @@ const noList = computed(() => list.value.reduce((n, x) => n + x.count, 0) < 5) /
     </Transition>
 
     <div v-if="sheet === 'none' && !going" class="bottom">
-      <p v-if="arrived" class="done card" role="status">Ви на місці. Бережіть себе! <button type="button" class="quiet" @click="(arrived = false), s.choose(null)">Гаразд</button></p>
+      <p v-if="arrived" class="done card" role="status">Ви на місці. Бережіть себе! <button type="button" class="quiet" @click="s.sendMe">{{ sent || 'Надіслати, де я' }}</button><button type="button" class="quiet" @click="(arrived = false), s.choose(null)">Гаразд</button></p>
       <button type="button" class="main alarm big" @click="s.hide">Найближче укриття</button>
     </div>
     <a class="osm" href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>

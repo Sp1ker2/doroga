@@ -2,6 +2,7 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { ask } from './brain'
 import { cancelled, loadCity, openCity, Told, type CityCard } from './cities'
 import { name, readKept, visit, type Kept, type Own } from './kept'
+import { linkTo, readLink, type Spot } from './link'
 import { Kind, place, type Head, type Place } from './map/city'
 import type { Point, Route, Way } from './map/roads'
 import type { Found } from './map/search'
@@ -44,6 +45,10 @@ let after: (() => void) | null = null // what the person wanted before we asked 
 let look = 0
 let screenLock: WakeLockSentinel | null = null
 
+/** Somebody has sent us a place; it waits here until its city is opened. */
+export const asked = shallowRef<Spot | null>(readLink(location.hash))
+export const sent = ref('') // what the button of sending says
+
 export const lastCity = () => read('doroga-city')
 export const sure = computed(() => here.value?.by === 'gps' && signal.value === 'good')
 
@@ -71,6 +76,7 @@ export async function enter(card: Pick<CityCard, 'id'> & Partial<CityCard>, agai
     // Asked at once only if it was allowed before: a question out of nowhere is refused.
     const right = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null)
     if (right?.state === 'granted') locator.listen()
+    void meet()
     return true
   } catch (e) {
     if (e !== cancelled) opening.problem = e instanceof Told ? e.message : 'Не вдалося відкрити місто. Спробуйте ще раз.'
@@ -79,6 +85,42 @@ export async function enter(card: Pick<CityCard, 'id'> & Partial<CityCard>, agai
     opening.id = ''
   }
 }
+
+/** Shows the place from the link, if it is in this city. */
+export async function meet() {
+  const [spot, c] = [asked.value, city.value]
+  if (!spot || c?.head.id !== spot.city) return
+  asked.value = null
+  history.replaceState(null, '', location.pathname + location.search)
+  const [x, y] = c.geo.metres(spot.lon, spot.lat)
+  if (x < 0 || y < 0 || x > c.width || y > c.height) return
+  const title = await ask('name', { x, y }).catch(() => '')
+  if (city.value === c) choose({ title: title || 'Точка на карті', note: '', x, y })
+}
+
+/** Only by the button: gives a place to the messenger that the person chooses. */
+async function send(p: Point, words: string) {
+  const c = city.value!
+  const text = `${words}, ${c.head.name}. ${linkTo(location.href, { city: c.head.id, ...c.geo.degrees(p.x, p.y) })}`
+  try {
+    if (navigator.share) await navigator.share({ text })
+    else {
+      await navigator.clipboard.writeText(text)
+      sent.value = 'Скопійовано'
+      setTimeout(() => (sent.value = ''), 3000)
+    }
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') sent.value = 'Не вийшло надіслати'
+  }
+}
+export async function sendMe() {
+  const h = here.value
+  if (!h) return
+  const time = new Date(h.time).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' })
+  const street = await ask('name', spot(h)).catch(() => '')
+  await send(h, `${sure.value ? 'Я тут' : `О ${time} я приблизно тут`}: ${street || 'точка на карті'}`)
+}
+export const sendTarget = () => target.value && send(target.value, target.value.title)
 
 export function leave() {
   stop()

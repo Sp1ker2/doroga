@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { cityList, dropCity, keptCities, type CityCard } from '../cities'
-import { cancel, city, enter, opening } from '../state'
+import { asked, cancel, city, enter, opening } from '../state'
 import { plural } from '../words'
 
 const emit = defineEmits<{ close: [] }>()
@@ -20,7 +20,8 @@ async function load() {
 onMounted(load)
 const shown = computed(() => list.value
   .filter((c) => c.name.toLowerCase().includes(text.value.trim().toLowerCase()))
-  .sort((a, b) => Number(b.id in kept.value) - Number(a.id in kept.value)))
+  .sort((a, b) => Number(b.id === asked.value?.city) - Number(a.id === asked.value?.city) || Number(b.id in kept.value) - Number(a.id in kept.value)))
+const wanted = computed(() => list.value.find((c) => c.id === asked.value?.city)?.name)
 const size = (bytes: number) => `${(bytes / 1e6).toLocaleString('uk', { maximumFractionDigits: 1 })} МБ`
 async function pick(c: CityCard, again = false) {
   const open = await enter(c, again)
@@ -51,6 +52,7 @@ async function drop(c: CityCard) {
     </section>
 
     <section class="list">
+      <p v-if="wanted" class="sent" role="status">Вам надіслали місце на карті. Щоб його побачити, відкрийте: {{ wanted }}.</p>
       <h2>Завантажте своє місто заздалегідь</h2>
       <p class="soft">Далі все працює без зв'язку. Ваше місце бачить лише ваш телефон.</p>
       <input v-if="list.length" v-model="text" type="search" placeholder="Знайти місто" aria-label="Знайти місто" autocomplete="off" />
@@ -103,6 +105,7 @@ li.loading::after { content: ''; position: absolute; left: 0; bottom: -2px; heig
 .town:disabled { opacity: 1; }
 .town:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .town b { display: block; font-size: 18px; font-weight: 600; } .town span { font-size: 14px; }
+.sent { background: var(--warn); color: var(--warn-ink); border-radius: 14px; padding: 12px 16px; font-weight: 500; }
 .bad { color: var(--bad); }
 footer { display: grid; gap: 8px; font-size: 14px; margin-top: 8px; }
 </style>
