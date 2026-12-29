@@ -81,9 +81,10 @@ export class Finder {
     const all = (roughly: boolean) => this.streets.map((s) => ({ s, v: this.suits(s.key, words, roughly) })).filter((r) => r.v > 0)
     let found = all(false)
     if (!found.length) found = all(true) // a letter is wrong, or it is written in Russian
-    // Of the streets with the same name people mean the one that is near, and rather a long one.
-    const price = (s: Street) => Math.hypot(s.x - me.x, s.y - me.y) - Math.min(3000, s.weight)
-    return found.sort((p, q) => q.v - p.v || price(p.s) - price(q.s)).map((r) => r.s)
+    // People mean the street that is near, and rather a long one. A better match is worth some kilometres, but not a
+    // trip to a village: "Сагайдачного" is "Петра Сагайдачного" of this city.
+    const price = ({ s, v }: { s: Street; v: number }) => Math.hypot(s.x - me.x, s.y - me.y) - Math.min(3000, s.weight) - v * 2500
+    return found.sort((p, q) => price(p) - price(q)).map((r) => r.s)
   }
 
   find(text: string, near: Point | null = null, limit = 8): Found[] {
@@ -105,8 +106,9 @@ export class Finder {
         street.numbers.map((n, i) => ({ n, i, o: order(n) })).filter((h) => h.o < 9).sort((p, q) => p.o - q.o || p.i - q.i).slice(0, 3)
           .forEach(({ n, i, o }) => { const p = { x: street.at[2 * i]!, y: street.at[2 * i + 1]! }; houses.push({ o, title: `${s.name}, ${n}`, note: where('будинок', p, s.town), ...p }) })
       }
-      // The exact number on any of the streets goes before "22-А" on the nearest one.
-      out.push(...houses.sort((p, q) => p.o - q.o).slice(0, limit - 2).map(({ o: _, ...f }) => f))
+      // "22-А" here is rather meant than "22" in another town.
+      const price = (h: Found & { o: number }) => Math.hypot(h.x - me.x, h.y - me.y) + [0, 1500, 6000][h.o]!
+      out.push(...houses.sort((p, q) => price(p) - price(q)).slice(0, limit - 2).map(({ o: _, ...f }) => f))
       if (!out.length) for (const s of streets.slice(0, 4)) out.push({ title: s.name, note: where('такого будинку на карті немає, лише вулиця', s, s.town), x: s.x, y: s.y })
     }
     for (const s of this.like(words, me).slice(0, limit)) out.push({ title: s.name, note: where('вулиця', s, s.town), x: s.x, y: s.y })
