@@ -58,6 +58,9 @@ export class Guide {
     return true
   }
 
+  /** Is this place somewhere beside the route? */
+  off(p: Point) { return progress(this.route, p, this.along).far > 45 }
+
   /** No news for so many seconds: go on as before, up to the turn. */
   coast(seconds: number) {
     if (this.waiting) return
@@ -98,7 +101,8 @@ export class Guide {
     // Far away we warn, near the turn we command.
     const last = i === when.length - 1
     const then = i >= when.length - 2 && this.after && this.after.turn !== 'finish' && this.next.length < 60 ? `. Потім ${low(speech(this.after, 0))}` : ''
-    if (this.guessed && this.next.turn === 'finish' && ahead < 30) return 'Місце вже поруч'
+    // That we have come is said when we really have.
+    if (this.next.turn === 'finish' && last && !this.finished) return 'Місце вже поруч'
     return speech(this.next, last ? 0 : ahead) + then
   }
 }

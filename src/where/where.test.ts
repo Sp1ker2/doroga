@@ -125,7 +125,7 @@ describe('the guide', () => {
       const s = g.say()
       if (s) said.push(s)
     }
-    expect(said).toEqual(['Через 500 метрів поверніть ліворуч, Північна 6', 'Через 200 метрів поверніть ліворуч, Північна 6', 'Поверніть ліворуч, Північна 6', 'Через 500 метрів ви приїдете на місце', 'Через 200 метрів ви приїдете на місце', 'Ви на місці'])
+    expect(said).toEqual(['Через 500 метрів поверніть ліворуч, Північна 6', 'Через 200 метрів поверніть ліворуч, Північна 6', 'Поверніть ліворуч, Північна 6', 'Через 500 метрів ви приїдете на місце', 'Через 200 метрів ви приїдете на місце', 'Місце вже поруч'])
     expect(g.finished).toBe(true)
   })
   it('without the satellites goes on, but never past a turn', () => {
@@ -144,6 +144,11 @@ describe('the guide', () => {
     expect([1, 2, 3].map(() => g.here({ x: 200, y: 300 }, 8, 1))).toEqual([true, true, false])
     const h = new Guide(route, 'car')
     expect([1, 2, 3, 4].every(() => h.here({ x: 200, y: 60 }, 80, 1))).toBe(true) // the place itself is not exact
+  })
+  it('a place that the driver shows is either on the route or not, at once', () => {
+    const g = new Guide(route, 'car')
+    expect(g.off({ x: 300, y: 20 })).toBe(false)
+    expect(g.off({ x: 300, y: 200 })).toBe(true)
   })
   it('notices that we go along the route, but back', () => {
     const g = new Guide(route, 'car')
