@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 import { cityList, dropCity, keptCities, type CityCard } from '../cities'
 import { asked, cancel, city, enter, opening } from '../state'
-import { plural } from '../words'
 
 const emit = defineEmits<{ close: [] }>()
 const list = ref<CityCard[]>([])
@@ -47,7 +46,7 @@ async function drop(c: CityCard) {
       <div class="sign">
         <button v-if="city" type="button" class="back" @click="emit('close')">Назад до карти</button>
         <h1>Дорога доступна для усіх</h1>
-        <p>Карта, маршрут і найближче укриття, коли GPS бреше, а інтернету немає.</p>
+        <p>Навігатор для водіїв: веде, куди їхати, навіть коли GPS глушать, а інтернету немає.</p>
       </div>
     </section>
 
@@ -61,7 +60,7 @@ async function drop(c: CityCard) {
         <li v-for="c in shown" :key="c.id" :class="{ loading: opening.id === c.id }" :style="{ '--part': opening.part }">
           <button type="button" class="town" :disabled="!!opening.id" @click="pick(c)">
             <b>{{ c.name }}</b>
-            <span class="soft">{{ opening.id === c.id ? (opening.part ? `Завантажуємо ${Math.round(opening.part * 100)}%` : 'Відкриваємо') : c.id in kept ? 'У телефоні, відкрити' : `Завантажити ${size(c.bytes)}` }}, {{ c.shelters }} {{ plural(c.shelters, 'укриття', 'укриття', 'укриттів') }}</span>
+            <span class="soft">{{ opening.id === c.id ? (opening.part ? `Завантажуємо ${Math.round(opening.part * 100)}%` : 'Відкриваємо') : c.id in kept ? 'У телефоні, відкрити' : `Завантажити ${size(c.bytes)}` }}</span>
           </button>
           <button v-if="opening.id === c.id" type="button" class="quiet" @click="cancel">Скасувати</button>
           <template v-if="c.id in kept && !opening.id">
@@ -72,8 +71,8 @@ async function drop(c: CityCard) {
       </ul>
       <p v-if="list.length && !shown.length" class="soft">Такого міста немає. Є всі міста, які OpenStreetMap вважає великими.</p>
       <footer class="soft">
-        <p>Це не офіційний сервіс і не заміна сигналу тривоги. Переліки укриттів публікують міста й доповнюють волонтери. У них бувають помилки, тож перевірте своє укриття заздалегідь.</p>
-        <p>Дані: <a href="https://www.openstreetmap.org/copyright">учасники OpenStreetMap</a> і <a href="https://data.gov.ua">портал відкритих даних</a>. <a href="https://github.com/Sp1ker2/doroga">Як це зроблено</a></p>
+        <p>Карту складають волонтери, тож у ній бувають помилки. Знаки на дорозі важливіші за підказки. Заторів і перекриттів сайт не знає.</p>
+        <p>Дані: <a href="https://www.openstreetmap.org/copyright">учасники OpenStreetMap</a>. <a href="https://github.com/Sp1ker2/doroga">Як це зроблено</a></p>
       </footer>
     </section>
   </main>

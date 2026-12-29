@@ -13,7 +13,7 @@ const read = (key: string) => { try { return localStorage.getItem(key) ?? '' } c
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* not remembered, nothing else breaks */ } }
 
 export interface OpenCity { head: Head; width: number; height: number; places: Place[]; geo: ReturnType<typeof place> }
-export type Sheet = 'none' | 'search' | 'where' | 'pick' | 'hide' | 'route'
+export type Sheet = 'none' | 'search' | 'where' | 'pick' | 'route' | 'pickup' | 'board'
 
 export const city = shallowRef<OpenCity | null>(null)
 export const opening = reactive({ id: '', part: 0, problem: '' })
@@ -23,15 +23,22 @@ export const signal = ref<Signal>('off')
 export const away = ref(0) // how far from the city the satellites put us, km
 export const facing = ref<number | null>(null)
 export const target = shallowRef<Found | null>(null)
+/** Whom we take on the way: first there, and only then to the target. */
+export const pickup = shallowRef<Found | null>(null)
 export const kept = shallowRef<Kept>(readKept(''))
-export const way = ref<Way>(read('doroga-way') === 'car' ? 'car' : 'foot')
+export const way = ref<Way>(read('doroga-way') === 'foot' ? 'foot' : 'car')
 export const route = shallowRef<Route | null>(null)
-export const shelters = shallowRef<{ place: Place; route: Route }[]>([])
+/** All the routes to choose from; `route` is one of them. */
+export const routes = shallowRef<Route[]>([])
+/** From the passenger to the target, while we are still going to the passenger. */
+export const later = shallowRef<Route | null>(null)
+/** Where the driver has touched the map on the way: perhaps that is where the car is. */
+export const mark = shallowRef<Point | null>(null)
 export const chosen = ref<number | null>(null)
 export const problem = ref('')
 export const busy = ref(false)
 export const voice = ref(read('doroga-voice') !== 'off')
-export const kinds = reactive(new Set<number>([Kind.shelter, Kind.metro]))
+export const kinds = reactive(new Set<number>([Kind.metro, Kind.fuel]))
 /** What the guide shows now; it is not reactive itself. */
 export const going = shallowRef<{ guide: Guide; turn: number } | null>(null)
 export const arrived = ref(false)
@@ -126,9 +133,9 @@ export function leave() {
   stop()
   locator?.close()
   locator = null
-  here.value = target.value = route.value = city.value = null
+  here.value = target.value = pickup.value = route.value = later.value = city.value = null
   trail = course = fixed = null
-  shelters.value = []
+  routes.value = []
   signal.value = 'off'
   sheet.value = 'none'
 }
@@ -155,17 +162,31 @@ function placed(action: () => void) {
 }
 export function forgetWish() { after = null }
 
+function forgetRoutes() {
+  look++ // whatever is being looked for is not needed any more
+  busy.value = false
+  route.value = later.value = null
+  routes.value = []
+}
 export function choose(found: Found | null, id: number | null = null) {
   stop()
   target.value = found
-  shelters.value = []
+  pickup.value = null
   chosen.value = id
-  route.value = null
+  forgetRoutes()
   problem.value = ''
   if (found) {
     sheet.value = 'route'
     if (here.value) void plan()
   } else sheet.value = 'none'
+}
+
+/** Somebody is to be taken on the way, or nobody any more. */
+export function collect(found: Found | null) {
+  pickup.value = found
+  sheet.value = 'route'
+  forgetRoutes()
+  if (here.value) void plan()
 }
 
 function keep(next: Kept) {
@@ -180,43 +201,28 @@ export const lead = () => placed(() => { sheet.value = 'route'; void plan() })
 /** Only what the other thread needs: it cannot take the wrappers of Vue. */
 const spot = ({ x, y }: Point): Point => ({ x, y })
 
+const search = (from: Point, to: Point, course: number | null, count: number) => ask('routes', spot(from), spot(to), way.value, way.value === 'car' ? course : null, count).catch(() => [] as Route[])
+
 export async function plan(): Promise<void> {
-  const [to, from, mine] = [target.value, here.value, ++look]
+  const [to, by, from, mine] = [target.value, pickup.value, here.value, ++look]
   if (!to || !from) return
   busy.value = true
-  const found = await ask('route', spot(from), spot(to), way.value, way.value === 'car' ? heading_() : null).catch(() => null)
+  const [found, rest] = by ? await Promise.all([search(from, by, heading_(), 1), search(by, to, null, 1)]) : [await search(from, to, heading_(), 3), null]
   if (mine !== look) return // another one was asked since
   busy.value = false
-  route.value = found
-  problem.value = found ? '' : way.value === 'car' ? 'Сюди не можна проїхати автомобілем. Спробуйте пішки.' : 'Дороги сюди на карті немає.'
+  const whole = found.length > 0 && (!rest || rest.length > 0)
+  routes.value = whole ? found : []
+  route.value = routes.value[0] ?? null
+  later.value = (whole && rest?.[0]) || null
+  problem.value = whole ? '' : way.value === 'car' ? 'Сюди не можна проїхати автомобілем.' : 'Дороги сюди на карті немає.'
 }
+export function prefer(r: Route) { route.value = r }
 watch(way, (w) => {
   write('doroga-way', w)
   if (sheet.value === 'route') void plan()
 })
 watch(signal, (now) => now === 'asking' && going.value && say('GPS показує інше місце. Погляньте на екран'))
 watch(voice, (v) => write('doroga-voice', v ? 'on' : 'off'))
-
-export const hide = () => placed(async () => {
-  stop()
-  const mine = ++look
-  sheet.value = 'hide'
-  busy.value = true
-  problem.value = ''
-  shelters.value = []
-  const list = await ask('hide', spot(here.value!), 6).catch(() => [])
-  if (mine !== look) return
-  busy.value = false
-  shelters.value = list
-  if (list[0]) aim(0)
-  else problem.value = 'На карті немає укриттів, до яких можна дійти звідси.'
-})
-export function aim(i: number) {
-  const s = shelters.value[i]!
-  chosen.value = s.place.id
-  route.value = s.route
-  target.value = { title: s.place.name || 'Укриття', note: '', x: s.place.x, y: s.place.y }
-}
 
 // --- on the way
 
@@ -225,9 +231,10 @@ let told = 0 // when the guide got its last real news
 
 export function start(on: Way) {
   if (!route.value || !here.value) return
-  if (target.value && !shelters.value.length) keep(visit(kept.value, target.value))
+  if (target.value) keep(visit(kept.value, target.value))
   going.value = { guide: new Guide(route.value, on), turn: 0 }
   arrived.value = false
+  mark.value = null
   sheet.value = 'none'
   told = before = Date.now()
   quiet = false
@@ -244,7 +251,7 @@ export function start(on: Way) {
 export function stop() {
   clearInterval(tick)
   if (locator) locator.way = 'car' // nobody has told us how they move
-  going.value = null
+  going.value = mark.value = null
   stepping.value = false
   void screenLock?.release().catch(() => {})
   screenLock = null
@@ -269,12 +276,30 @@ function show() {
   if (!g) return
   going.value = { ...g, turn: g.turn + 1 }
   if (g.guide.finished) {
-    say('Ви на місці')
-    arrived.value = true
     stop()
+    say(pickup.value ? 'Ви на місці. Забирайте пасажира' : 'Ви на місці')
+    if (pickup.value) sheet.value = 'board'
+    else arrived.value = true
     return
   }
   say(g.guide.say())
+}
+
+/** The passenger is in the car: on to where they are going. */
+export async function board() {
+  const on = way.value
+  pickup.value = null
+  await plan()
+  if (!route.value) return void (sheet.value = 'route') // it says there what is wrong
+  start(on)
+}
+
+/** Without the satellites the driver shows the place on the map: at the wheel nothing else is quick enough. */
+export function touch(p: Point) { if (signal.value !== 'good') mark.value = p }
+export function confirm(yes: boolean) {
+  const p = mark.value
+  mark.value = null
+  if (yes && p) locator?.stand(p)
 }
 
 let before = 0
@@ -300,20 +325,23 @@ function moved(h: Here) {
   const seconds = before ? (h.time - before) / 1000 : 0
   before = h.time
   told = Date.now()
+  // What the driver has shown is not a mistake of the satellites: no need to wait for it to repeat.
+  if (h.by === 'hand' && g.guide.off(h)) return void again(g.guide.way)
   if (!g.guide.here(h, h.accuracy, h.by === 'gps' && seconds < 8 ? seconds : 0)) return void again(g.guide.way)
   show()
 }
 
 /** Off the route: another one from here, without a question. */
 async function again(on: Way) {
-  const [to, from] = [target.value, here.value]
+  const [to, from] = [pickup.value ?? target.value, here.value]
   const g = going.value
   if (!to || !from || busy.value) return
   busy.value = true
-  const found = await ask('route', spot(from), spot(to), on, heading_()).catch(() => null)
+  const [found] = await ask('routes', spot(from), spot(to), on, heading_(), 1).catch(() => [])
   busy.value = false
   if (!found || going.value?.guide !== g?.guide) return
   route.value = found
+  routes.value = [found]
   going.value = { guide: new Guide(found, on), turn: 0 }
   say(found.steps[0]!.turn === 'back' ? 'Ви рухаєтеся в інший бік' : 'Маршрут змінено')
   show()

@@ -32,7 +32,6 @@ test('leads a car: left, then right, aloud, to the very end', async ({ page, con
   await open(page, 0.5, 2)
   // Only two streets cross the river: to the east, left over the bridge, right, left again.
   await choose(page, 'Франка 2')
-  await page.getByRole('button', { name: 'Авто' }).click()
   await page.getByRole('button', { name: 'Поїхали' }).click()
   await expect(sign(page)).toContainText('Поверніть ліворуч')
   await expect(sign(page)).toContainText('вулиця Вишнева')
@@ -58,16 +57,66 @@ test('leads a car: left, then right, aloud, to the very end', async ({ page, con
   await expect(sign(page)).toHaveCount(0)
 })
 
-test('the nearest shelter is on our bank, though another one is closer by the straight line', async ({ page }) => {
-  await open(page, 10.5, 6)
-  await page.getByRole('button', { name: 'Найближче укриття' }).click()
-  const list = page.getByRole('region', { name: 'Найближчі укриття' }).getByRole('listitem')
-  await expect(list.first()).toContainText('На нашому березі')
-  await expect(list.first()).toContainText('150 місць')
-  await expect(list).toHaveCount(2)
-  await expect(page.getByText('у відкритих даних немає')).toBeVisible() // honest about the data
-  await page.getByRole('button', { name: 'Ведіть мене' }).click()
+test('a taxi: several roads to choose from, first to the passenger, then to where they go', async ({ page, context }) => {
+  test.setTimeout(60_000)
+  await listen(page)
+  await open(page, 5, 0)
+  await choose(page, 'Франка 4', 'Франка 4')
+  const panel = page.getByRole('region', { name: 'Маршрут' })
+  await expect(panel).toContainText(/\d+ хв.*км, приїзд о \d\d:\d\d/s)
+  const roads = page.getByRole('list', { name: 'Маршрути на вибір' }).getByRole('button')
+  expect(await roads.count()).toBeGreaterThan(1)
+  await expect(roads.first()).toHaveAttribute('aria-pressed', 'true')
+  await roads.nth(1).click()
+  await expect(roads.nth(1)).toHaveAttribute('aria-pressed', 'true')
+  await expect(roads.first()).toHaveAttribute('aria-pressed', 'false')
+
+  await page.getByRole('button', { name: 'Забрати пасажира дорогою' }).click()
+  await page.getByRole('searchbox', { name: 'Адреса пасажира' }).fill('Садова Зелена')
+  await page.getByRole('button', { name: 'вулиця Садова / вулиця Зелена' }).first().click()
+  await expect(panel).toContainText('вулиця Садова / вулиця Зелена')
+  await expect(roads).toHaveCount(0)
+  await page.getByRole('button', { name: 'Поїхали' }).click()
+  await expect(page.locator('.foot')).toContainText('До пасажира, потім ще')
+  for (const x of [4.8, 4.5, 4.25, 4.05]) {
+    await context.setGeolocation(at(x, 0))
+    await page.waitForTimeout(1300)
+  }
+  await expect(page.getByRole('region', { name: 'Пасажир' })).toContainText('вулиця Садова / вулиця Зелена')
+  expect(await said(page)).toContain('Ви на місці. Забирайте пасажира')
+  await page.getByRole('button', { name: 'Пасажир сів, поїхали' }).click()
   await expect(sign(page)).toBeVisible()
+  await expect(page.locator('.foot')).not.toContainText('пасажира')
+})
+
+test('without the satellites the driver touches the map, and is led from there', async ({ page, context }) => {
+  await context.clearPermissions()
+  await open(page)
+  await page.getByRole('button', { name: 'Де я', exact: true }).click()
+  await page.getByRole('searchbox').fill('Садова 1')
+  await page.getByRole('button', { name: /^вулиця Садова, 1 / }).click()
+  await choose(page, 'Франка 2')
+  await page.getByRole('button', { name: 'Поїхали' }).click()
+  await expect(page.getByText('торкніться його на карті')).toBeVisible()
+  await page.waitForTimeout(1200)
+  const left = () => page.locator('.left').innerText()
+  await page.getByRole('application').click({ position: { x: 60, y: 330 } })
+  await expect(page.getByText('Ви зараз на цьому місці?')).toBeVisible()
+  await page.getByRole('button', { name: 'Ні', exact: true }).click()
+  await expect(page.getByText('Ви зараз на цьому місці?')).toHaveCount(0)
+  await page.waitForTimeout(400) // two touches at once make the map bigger
+  await page.getByRole('application').click({ position: { x: 60, y: 330 } })
+  await page.getByRole('button', { name: 'Так, я тут' }).click()
+  await expect(sign(page)).toBeVisible()
+  expect(await left()).toMatch(/хв/)
+})
+
+test('Google Maps is one touch away, and only then', async ({ page }) => {
+  await open(page)
+  await choose(page, 'Франка 2')
+  const link = page.getByRole('link', { name: 'Google Карти' })
+  await expect(link).toHaveAttribute('href', /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=50\.4\d+%2C30\.3\d+&travelmode=driving$/)
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
 })
 
 test('false satellites are not believed, the old place stays, the truth comes back', async ({ page, context }) => {
@@ -75,8 +124,8 @@ test('false satellites are not believed, the old place stays, the truth comes ba
   await expect(page.getByRole('status')).toHaveCount(0)
   await context.setGeolocation({ latitude: 44.6, longitude: 33.5, accuracy: 5 })
   await expect(page.getByRole('status')).toContainText(/GPS показує, що ви за \d+ км звідси. Схоже на глушіння/)
-  await page.getByRole('button', { name: 'Найближче укриття' }).click() // still from the good place
-  await expect(page.getByRole('listitem').first()).toContainText('На нашому березі')
+  await choose(page, 'Франка 2') // still from the good place
+  await expect(page.getByRole('button', { name: 'Поїхали' })).toBeVisible()
   await page.getByRole('button', { name: 'Закрити' }).click()
   await context.setGeolocation(at(10.2, 5))
   await expect(page.getByRole('status')).toHaveCount(0)
@@ -85,15 +134,16 @@ test('false satellites are not believed, the old place stays, the truth comes ba
 test('without the satellites: a place by hand, by the address and by the crossing', async ({ page, context }) => {
   await context.clearPermissions()
   await open(page)
-  await page.getByRole('button', { name: 'Найближче укриття' }).click()
+  await choose(page, 'Франка 2')
+  await page.getByRole('button', { name: 'Прокласти маршрут' }).click()
   await expect(page.getByRole('heading', { name: 'Де ви зараз?' })).toBeVisible()
   await page.getByRole('searchbox').fill('Шевченка Соборна')
   await page.getByRole('button', { name: /Шевченка \/ .*Соборна.*перехрестя/ }).first().click()
-  await expect(page.getByRole('listitem').first()).toContainText('На нашому березі') // goes on with what was asked
+  await expect(page.getByRole('button', { name: 'Поїхали' })).toBeVisible() // goes on with what was asked
   await page.getByRole('button', { name: 'Закрити' }).click()
   await page.getByRole('button', { name: 'Показати, де я' }).click()
   await page.getByRole('button', { name: 'Я тут' }).click()
-  await expect(page.getByRole('button', { name: 'Найближче укриття' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Куди їдемо?' })).toBeVisible()
 })
 
 test('satellites go silent on the way: the car is led by its speed and waits at the turn', async ({ page, context }) => {
@@ -104,7 +154,6 @@ test('satellites go silent on the way: the car is led by its speed and waits at 
   await page.getByRole('searchbox').fill('Садова 1')
   await page.getByRole('button', { name: /^вулиця Садова, 1 / }).click()
   await choose(page, 'Франка 2')
-  await page.getByRole('button', { name: 'Авто' }).click()
   await page.getByRole('button', { name: 'Поїхали' }).click()
   await expect(page.getByText('GPS немає: ведемо за швидкістю')).toBeVisible()
   await expect(page.getByText('GPS немає: чекаємо на вас біля повороту')).toBeVisible({ timeout: 35_000 })
@@ -116,7 +165,8 @@ test('satellites go silent on the way: the car is led by its speed and waits at 
 
 test('on foot without the satellites the steps are counted', async ({ page, context }) => {
   await open(page, 10, 5)
-  await page.getByRole('button', { name: 'Найближче укриття' }).click()
+  await choose(page, 'Садова Вишнева', 'Садова 2 / Вишнева 3')
+  await page.getByRole('button', { name: 'Пішки' }).click()
   // A walk to the east: two steps in a second, as the sensors of a phone tell about it.
   await page.evaluate(() => {
     let t = 0
@@ -126,7 +176,7 @@ test('on foot without the satellites the steps are counted', async ({ page, cont
       dispatchEvent(Object.assign(new Event('devicemotion'), { accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 + 2.8 * Math.sin((2 * Math.PI * t) / 500) } }))
     }, 16)
   })
-  await page.getByRole('button', { name: 'Ведіть мене' }).click()
+  await page.getByRole('button', { name: 'Поїхали' }).click()
   await context.setGeolocation({ latitude: 44.6, longitude: 33.5, accuracy: 5 })
   await expect(page.getByText('рахуємо ваші кроки')).toBeVisible()
   const left = async () => parseInt(await page.locator('.left span').innerText())
@@ -210,14 +260,14 @@ test('nobody says that we have come, if we have not moved', async ({ page, conte
   await expect(sign(page)).toBeVisible()
   expect(await said(page)).not.toContain('Ви на місці')
   await page.getByRole('button', { name: 'Я на місці' }).click()
-  await expect(page.getByText('Бережіть себе')).toBeVisible()
+  await expect(page.getByText('Ви на місці.')).toBeVisible()
 })
 
 test('a false place near by: the person is asked on the way, and decides', async ({ page, context }) => {
   test.setTimeout(60_000)
   await open(page, 10, 5)
-  await page.getByRole('button', { name: 'Найближче укриття' }).click()
-  await page.getByRole('button', { name: 'Ведіть мене' }).click()
+  await choose(page, 'Франка 2')
+  await page.getByRole('button', { name: 'Поїхали' }).click()
   await expect(sign(page)).toBeVisible()
   const street = await sign(page).locator('strong').innerText()
   for (let i = 0; i < 24 && !(await page.getByText('Ви справді там?').isVisible()); i++) {
@@ -255,9 +305,8 @@ test('works without any connection after the first visit', async ({ browser }) =
   await page.evaluate(async () => { await navigator.serviceWorker.ready })
   await context.setOffline(true)
   await page.reload()
-  await page.getByRole('button', { name: 'Найближче укриття' }).click()
-  await expect(page.getByRole('listitem').first()).toContainText('На нашому березі')
-  await page.getByRole('button', { name: 'Ведіть мене' }).click()
+  await choose(page, 'Франка 2')
+  await page.getByRole('button', { name: 'Поїхали' }).click()
   await expect(sign(page)).toBeVisible()
   await context.close()
 })
@@ -266,8 +315,9 @@ test('the place never leaves the phone', async ({ page }) => {
   const sent: string[] = []
   page.on('request', (r) => sent.push(`${r.method()} ${r.url()} ${r.postData() ?? ''}`))
   await open(page)
-  await page.getByRole('button', { name: 'Найближче укриття' }).click()
-  await expect(page.getByRole('listitem').first()).toBeVisible()
+  await choose(page, 'Франка 2')
+  await page.getByRole('button', { name: 'Поїхали' }).click()
+  await expect(sign(page)).toBeVisible()
   expect(sent.filter((s) => !/^GET (http:\/\/localhost:8131\/[\w./-]*|data:|blob:)/.test(s))).toEqual([])
   expect(sent.join()).not.toMatch(/50\.4|30\.3/)
 })
@@ -293,10 +343,10 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390], [768, 1024], 
     }
     await open(page)
     await check('the map')
-    await page.getByRole('button', { name: 'Найближче укриття' }).click()
-    await expect(page.getByRole('listitem').first()).toBeVisible()
-    await check('shelters')
-    await page.getByRole('button', { name: 'Ведіть мене' }).click()
+    await choose(page, 'Франка 4', 'Франка 4')
+    await expect(page.getByRole('list', { name: 'Маршрути на вибір' })).toBeVisible()
+    await check('the route')
+    await page.getByRole('button', { name: 'Поїхали' }).click()
     await check('on the way')
   })
 }

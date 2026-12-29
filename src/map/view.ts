@@ -9,6 +9,11 @@ export interface Scene {
   route: Route | null
   walked: number
   pin: Point | null
+  /** The other routes to choose from, and the part of ours that comes after the passenger. */
+  others: Route[]
+  later: Route | null
+  pickup: Point | null
+  mark: Point | null
   places: Place[]
   kinds: ReadonlySet<number>
   chosen: number | null
@@ -19,7 +24,7 @@ const MAX = 6
 const FONT = '"Geologica Variable", system-ui, sans-serif'
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const marks: Record<number, [colour: string, ink: string, text: string]> = {
-  [Kind.shelter]: ['#ffd500', '#111', ''], [Kind.metro]: ['#0a8f4d', '#fff', 'М'], [Kind.parking]: ['#0057b8', '#fff', 'P'], [Kind.pharmacy]: ['#12805c', '#fff', '+'],
+  [Kind.metro]: ['#0a8f4d', '#fff', 'М'], [Kind.parking]: ['#0057b8', '#fff', 'P'], [Kind.pharmacy]: ['#12805c', '#fff', '+'],
   [Kind.hospital]: ['#c8102e', '#fff', '+'], [Kind.drink]: ['#1683c7', '#fff', 'В'], [Kind.fuel]: ['#4b5563', '#fff', 'АЗС'], [Kind.help]: ['#e4572e', '#fff', 'Н'],
 }
 
@@ -29,7 +34,7 @@ export class View {
   look: Look = 'day'
   /** Where on the screen the centre is, in parts: lower when we drive, so that more is seen ahead. */
   focus = 0.5
-  scene: Scene = { here: null, route: null, walked: 0, pin: null, places: [], kinds: new Set(), chosen: null }
+  scene: Scene = { here: null, route: null, walked: 0, pin: null, others: [], later: null, pickup: null, mark: null, places: [], kinds: new Set(), chosen: null }
   private readonly ctx: CanvasRenderingContext2D
   private tiles = new Map<string, ImageBitmap | null>() // null: being drawn
   private busy = 0
@@ -234,8 +239,29 @@ export class View {
   }
 
   private path(now: number) {
-    const { route, walked, pin } = this.scene
+    const { route, walked, pin, others, later, pickup, mark } = this.scene
     const { ctx } = this
+    ctx.lineJoin = ctx.lineCap = 'round'
+    ctx.setLineDash([])
+    const line = (list: [number, number][], width: number, colour: string) => {
+      ctx.beginPath()
+      for (const [x, y] of list) ctx.lineTo(x, y)
+      ctx.lineWidth = width
+      ctx.strokeStyle = colour
+      ctx.stroke()
+    }
+    const day = this.look === 'day'
+    const all = (r: Route) => Array.from(r.along, (_, i) => this.screen({ x: r.points[2 * i]!, y: r.points[2 * i + 1]! }))
+    for (const r of others) {
+      const points = all(r)
+      line(points, 12, day ? '#ffffff' : '#0a0e13')
+      line(points, 7, day ? '#8a97a8' : '#67748a')
+    }
+    if (later) {
+      const points = all(later)
+      line(points, 12, day ? '#ffffff' : '#0a0e13')
+      line(points, 7, day ? '#6f9fe8' : '#4d78b8')
+    }
     if (route) {
       const points: [number, number][] = []
       const dim: [number, number][] = []
@@ -248,15 +274,6 @@ export class View {
         dim.push(cut)
         points.unshift(cut)
       }
-      ctx.lineJoin = ctx.lineCap = 'round'
-      const line = (list: [number, number][], width: number, colour: string) => {
-        ctx.beginPath()
-        for (const [x, y] of list) ctx.lineTo(x, y)
-        ctx.lineWidth = width
-        ctx.strokeStyle = colour
-        ctx.stroke()
-      }
-      ctx.setLineDash([])
       line(dim, 6, this.look === 'day' ? '#8d99a8' : '#56616e')
       line(points, 13, this.look === 'day' ? '#ffffff' : '#0a0e13')
       line(points, 8, '#0a6cff')
@@ -268,14 +285,15 @@ export class View {
         ctx.setLineDash([])
       }
     }
-    if (pin) {
-      const [x, y] = this.screen(pin)
+    for (const [p, colour] of [[pickup, '#12805c'], [pin, '#e4002b'], [mark, '#e07a00']] as const) {
+      if (!p) continue
+      const [x, y] = this.screen(p)
       ctx.beginPath()
       ctx.moveTo(x, y)
       ctx.bezierCurveTo(x - 6, y - 12, x - 15, y - 17, x - 15, y - 28)
       ctx.arc(x, y - 28, 15, Math.PI, 0)
       ctx.bezierCurveTo(x + 15, y - 17, x + 6, y - 12, x, y)
-      ctx.fillStyle = '#e4002b'
+      ctx.fillStyle = colour
       ctx.fill()
       ctx.lineWidth = 2.5
       ctx.strokeStyle = '#fff'
@@ -309,19 +327,10 @@ export class View {
       ctx.strokeStyle = this.look === 'day' ? '#fff' : '#0a0e13'
       ctx.stroke()
       ctx.fillStyle = ink
-      if (p.kind === Kind.shelter) {
-        // A roof, and an arrow down under it.
-        const k = size / 12
-        ctx.beginPath()
-        for (const [px, py] of [[-8, -1], [0, -8], [8, -1], [5.4, -1], [0, -5.2], [-5.4, -1]] as const) ctx.lineTo(x + px * k, y + py * k)
-        for (const [i, [px, py]] of ([[-1.4, -2], [1.4, -2], [1.4, 3], [4.4, 3], [0, 8.5], [-4.4, 3], [-1.4, 3]] as const).entries()) i ? ctx.lineTo(x + px * k, y + py * k) : ctx.moveTo(x + px * k, y + py * k)
-        ctx.fill()
-      } else {
-        ctx.font = `700 ${(text.length > 1 ? 0.75 : 1.4) * size}px ${FONT}`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(text, x, y + size * 0.06)
-      }
+      ctx.font = `700 ${(text.length > 1 ? 0.75 : 1.4) * size}px ${FONT}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(text, x, y + size * 0.06)
     }
     const chosen = scene.places.find((p) => p.id === scene.chosen)
     if (chosen) drawOne(chosen, 17)
