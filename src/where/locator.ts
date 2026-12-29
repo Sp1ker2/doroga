@@ -18,6 +18,8 @@ export interface Here extends Point { accuracy: number; by: 'gps' | 'net' | 'ste
 
 const SILENCE = 12_000
 const ASK_AGAIN = 2500
+/** A phone hears the satellites every second. A computer has none: while it stands still, no news is good news. */
+export const desk = () => !matchMedia('(any-pointer: coarse)').matches
 
 /** Puts together everything that can tell where we are. Nothing of it leaves the phone. */
 export class Locator {
@@ -43,7 +45,7 @@ export class Locator {
         this.heard = Date.now()
         navigator.geolocation.getCurrentPosition((p) => this.fix(p), () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 })
       }
-      if (this.signal === 'good' && Date.now() - this.last > SILENCE) this.tell('silent')
+      if (this.signal === 'good' && !desk() && Date.now() - this.last > SILENCE) this.tell('silent')
     }, 1000)
   }
 
@@ -69,7 +71,7 @@ export class Locator {
         navigator.geolocation.clearWatch(this.watching!)
         this.watching = null
         this.tell('denied')
-      } else if (this.signal === 'seeking' || this.signal === 'good') this.tell('silent')
+      } else if (this.signal === 'seeking' || (this.signal === 'good' && !desk())) this.tell('silent')
     }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20_000 })
   }
 

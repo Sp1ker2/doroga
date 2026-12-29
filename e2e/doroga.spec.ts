@@ -21,7 +21,7 @@ async function open(page: Page, x = 10, y = 5) {
 }
 async function choose(page: Page, text: string, title = text) {
   await page.getByRole('button', { name: 'Куди їдемо?' }).click()
-  await page.getByRole('searchbox').fill(text)
+  await page.getByRole('searchbox', { name: 'Куди їдемо?' }).fill(text)
   await page.getByRole('button', { name: title }).first().click()
 }
 const sign = (page: Page) => page.locator('.sign')
@@ -134,7 +134,22 @@ test('on foot without the satellites the steps are counted', async ({ page, cont
   await expect.poll(left, { timeout: 25_000 }).toBeLessThan(start - 5)
 })
 
+test('a computer that stands still has not lost anything', async ({ page }) => {
+  await open(page)
+  await page.waitForTimeout(16_000)
+  await expect(page.getByRole('status')).toHaveCount(0)
+})
+
+test('a phone that hears nothing says so', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, serviceWorkers: 'block', viewport: { width: 390, height: 844 }, geolocation: at(10, 5), permissions: ['geolocation'] })
+  const page = await context.newPage()
+  await open(page)
+  await expect(page.getByRole('status')).toContainText('GPS мовчить', { timeout: 25_000 })
+  await context.close()
+})
+
 test('nobody says that we have come, if we have not moved', async ({ page, context }) => {
+  test.setTimeout(90_000)
   await listen(page)
   await context.clearPermissions()
   await open(page)

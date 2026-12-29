@@ -5,7 +5,7 @@ import { Kind, place, type Head, type Place } from './map/city'
 import type { Point, Route, Way } from './map/roads'
 import type { Found } from './map/search'
 import { Guide } from './where/guide'
-import { Locator, type Here, type Signal } from './where/locator'
+import { desk, Locator, type Here, type Signal } from './where/locator'
 
 const read = (key: string) => { try { return localStorage.getItem(key) ?? '' } catch { return '' } }
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* not remembered, nothing else breaks */ } }
@@ -203,7 +203,7 @@ function beat() {
   // Whoever stood when the news stopped is perhaps still standing at the lights.
   const silent = Date.now() - told > (g.guide.way === 'car' ? (quiet ? 12_000 : 4500) : 9000)
   // On foot counted steps are better than guessing by the speed.
-  if (silent && !(g.guide.way === 'foot' && stepping.value)) {
+  if (silent && !(g.guide.way === 'foot' && stepping.value) && !(desk() && signal.value === 'good')) {
     g.guide.coast(1)
     locator?.guess(g.guide.place, 'speed', 40)
   }
