@@ -36,7 +36,7 @@ RAIL, STREAM = 0, 1
 SHELTER, METRO, PARKING, PHARMACY, HOSPITAL, DRINK, FUEL, HELP, TOWN = range(9)
 
 NO = {"no", "private", "customers", "delivery", "permit", "military"}
-TOWNS = {"city", "town", "village", "hamlet", "suburb", "quarter", "neighbourhood"}
+TOWNS = {"city", "town", "village", "hamlet", "suburb"}  # smaller ones have names that nobody remembers
 POSTS = {"bollard", "block", "jersey_barrier", "cycle_barrier", "motorcycle_barrier", "debris", "log", "chain", "turnstile", "full-height_turnstile", "kissing_gate", "stile"}
 GATES = {"gate", "lift_gate", "swing_gate", "sliding_gate", "sliding_beam"}
 
