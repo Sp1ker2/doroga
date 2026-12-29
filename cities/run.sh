@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 map=cache/ukraine.osm.pbf
 mkdir -p cache cities/out
-[ -s $map ] || curl -fsSL -C - --retry 5 -o $map https://download.geofabrik.de/europe/ukraine-latest.osm.pbf
+[ -s $map ] || curl -fsSL -C - --retry 8 --retry-delay 20 --retry-all-errors --connect-timeout 20 -o $map https://download.geofabrik.de/europe/ukraine-latest.osm.pbf
 docker build -q -t doroga-cities cities > /dev/null
 # Short queues: the country is read in parts and does not need all the memory.
 exec docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/w" -w /w \
