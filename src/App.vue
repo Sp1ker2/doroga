@@ -197,7 +197,7 @@ const noList = computed(() => list.value.reduce((n, x) => n + x.count, 0) < 5) /
         </ol>
         <button v-if="route" type="button" class="main alarm" @click="s.start('foot')">Ведіть мене</button>
         <button type="button" class="quiet" @click="close">Закрити</button>
-        <p v-if="list.length" class="soft small">Перелік: <template v-for="(x, i) in list" :key="x.url">{{ i ? '; ' : '' }}<a :href="x.url">{{ x.owner }}</a>, {{ new Date(x.date).toLocaleDateString('uk') }}</template><template v-if="city.head.unknown">. Ще {{ city.head.unknown }} {{ plural(city.head.unknown, 'адреси', 'адрес', 'адрес') }} з переліку немає на карті</template></p>
+        <p v-if="list.length" class="soft small">Перелік: <template v-for="(x, i) in list.slice(0, 2)" :key="x.url">{{ i ? '; ' : '' }}<a :href="x.url">{{ x.owner }}</a>, {{ new Date(x.date).toLocaleDateString('uk') }}</template><template v-if="list.length > 2"> та сусідні громади</template><template v-if="city.head.unknown">. Ще {{ city.head.unknown }} {{ plural(city.head.unknown, 'адреси', 'адрес', 'адрес') }} з переліку немає на карті</template></p>
       </section>
     </Transition>
 
