@@ -134,6 +134,27 @@ test('on foot without the satellites the steps are counted', async ({ page, cont
   await expect.poll(left, { timeout: 25_000 }).toBeLessThan(start - 5)
 })
 
+test('home and the last places are remembered in the phone', async ({ page }) => {
+  await open(page)
+  await choose(page, 'Франка 2')
+  const home = page.getByRole('button', { name: 'Дім', exact: true })
+  await home.click()
+  await expect(home).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Закрити' }).click()
+  await page.reload()
+  await page.getByRole('button', { name: 'Куди їдемо?' }).click()
+  await page.getByRole('button', { name: /^Дім/ }).click()
+  await expect(page.getByRole('button', { name: 'Поїхали' })).toBeVisible()
+  await home.click() // forgets
+  await page.getByRole('button', { name: 'Поїхали' }).click()
+  await page.getByRole('button', { name: 'Закінчити' }).click()
+  await page.getByRole('button', { name: 'Куди їдемо?' }).click()
+  await expect(page.getByRole('list', { name: 'Ваші місця' })).toContainText('нещодавно')
+  await expect(page.getByRole('button', { name: /^Дім/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Забути нещодавні' }).click()
+  await expect(page.getByRole('list', { name: 'Ваші місця' })).toHaveCount(0)
+})
+
 test('a computer that stands still has not lost anything', async ({ page }) => {
   await open(page)
   await page.waitForTimeout(16_000)

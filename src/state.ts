@@ -1,6 +1,7 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { ask } from './brain'
 import { cancelled, loadCity, openCity, Told, type CityCard } from './cities'
+import { name, readKept, visit, type Kept, type Own } from './kept'
 import { Kind, place, type Head, type Place } from './map/city'
 import type { Point, Route, Way } from './map/roads'
 import type { Found } from './map/search'
@@ -21,6 +22,7 @@ export const signal = ref<Signal>('off')
 export const away = ref(0) // how far from the city the satellites put us, km
 export const facing = ref<number | null>(null)
 export const target = shallowRef<Found | null>(null)
+export const kept = shallowRef<Kept>(readKept(''))
 export const way = ref<Way>(read('doroga-way') === 'car' ? 'car' : 'foot')
 export const route = shallowRef<Route | null>(null)
 export const shelters = shallowRef<{ place: Place; route: Route }[]>([])
@@ -60,6 +62,7 @@ export async function enter(card: Pick<CityCard, 'id'> & Partial<CityCard>, agai
     leave()
     city.value = { ...opened, geo: place(opened.head) }
     write('doroga-city', card.id)
+    kept.value = readKept(read(`doroga-places-${card.id}`))
     locator = new Locator(city.value, {
       here: (h) => moved(h),
       signal: (s, km) => ([signal.value, away.value] = [s, km]),
@@ -113,6 +116,7 @@ export function forgetWish() { after = null }
 export function choose(found: Found | null, id: number | null = null) {
   stop()
   target.value = found
+  shelters.value = []
   chosen.value = id
   route.value = null
   problem.value = ''
@@ -121,6 +125,13 @@ export function choose(found: Found | null, id: number | null = null) {
     if (here.value) void plan()
   } else sheet.value = 'none'
 }
+
+function keep(next: Kept) {
+  kept.value = next
+  write(`doroga-places-${city.value!.head.id}`, JSON.stringify(next))
+}
+export const call = (own: Own) => target.value && keep(name(kept.value, own, target.value))
+export const forgetRecent = () => keep({ ...kept.value, recent: [] })
 
 export const lead = () => placed(() => { sheet.value = 'route'; void plan() })
 
@@ -172,6 +183,7 @@ let told = 0 // when the guide got its last real news
 
 export function start(on: Way) {
   if (!route.value || !here.value) return
+  if (target.value && !shelters.value.length) keep(visit(kept.value, target.value))
   going.value = { guide: new Guide(route.value, on), turn: 0 }
   arrived.value = false
   sheet.value = 'none'

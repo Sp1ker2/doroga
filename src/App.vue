@@ -9,9 +9,10 @@ import GuideSign from './parts/GuideSign.vue'
 import PlaceSearch from './parts/PlaceSearch.vue'
 import * as s from './state'
 import { dark, toggleTheme } from './theme'
+import { same } from './kept'
 import { ago, distance, minutes, plural, wayName } from './words'
 
-const { city, sheet, here, signal, away, target, way, route, shelters, chosen, problem, busy, kinds, going, arrived, facing, opening } = s
+const { city, sheet, here, signal, away, target, way, route, shelters, chosen, problem, busy, kinds, going, arrived, facing, opening, kept } = s
 const picking = ref(false)
 const ready = ref(false)
 const canvas = useTemplateRef('canvas')
@@ -182,6 +183,7 @@ const noList = computed(() => list.value.reduce((n, x) => n + x.count, 0) < 5) /
         <p v-else-if="route" class="sum"><b>{{ minutes(route.seconds) }}</b> {{ distance(route.length) }}</p>
         <button v-if="route" type="button" class="main" :disabled="busy" @click="s.start(way)">Поїхали</button>
         <button v-else-if="!here" type="button" class="main" @click="s.lead">Прокласти маршрут</button>
+        <div class="kinds" role="group" aria-label="Запам'ятати це місце як"><button v-for="(title, own) in ({ home: 'Дім', work: 'Робота' } as const)" :key="own" type="button" class="quiet" :aria-pressed="!!kept[own] && same(kept[own], target)" @click="s.call(own)">{{ title }}</button></div>
         <button type="button" class="quiet" @click="close">Закрити</button>
       </section>
 
