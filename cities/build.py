@@ -3,7 +3,7 @@
     python3 build.py cache/ukraine.osm.pbf out/ [city id…]
 
 The browser gets everything at once: streets that can be walked and driven,
-houses with numbers, shelters. After that it needs no server and no network.
+houses with numbers, filling stations. After that it needs no server and no network.
 """
 
 import gzip
@@ -14,7 +14,6 @@ import subprocess
 import sys
 from array import array
 from concurrent.futures import ProcessPoolExecutor
-from itertools import pairwise
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -33,7 +32,7 @@ SPEED = [100, 80, 55, 50, 45, 30, 15, 0, 0, 12]  # km/h, really and not by the s
 
 WATER, GREEN, BUILDING = 0, 1, 2
 RAIL, STREAM = 0, 1
-SHELTER, METRO, PARKING, PHARMACY, HOSPITAL, DRINK, FUEL, HELP, TOWN = range(9)
+METRO, PARKING, PHARMACY, HOSPITAL, FUEL, TOWN = 1, 2, 3, 4, 6, 8  # the other numbers were used before
 
 NO = {"no", "private", "customers", "delivery", "permit", "military"}
 TOWNS = {"city", "town", "village", "hamlet", "suburb"}  # smaller ones have names that nobody remembers
@@ -81,19 +80,12 @@ def called(tags) -> str:
 
 def is_military(tags) -> bool:
     """We neither draw nor name such places, though the source has them."""
-    return tags.get("landuse") == "military" or ("military" in tags and tags.get("bunker_type") != "bomb_shelter")
+    return tags.get("landuse") == "military" or "military" in tags
 
 
 def place_kind(tags) -> int | None:
     if tags.get("access") in {"private", "no"} or "disused" in tags or "abandoned" in tags:
         return None
-    if (
-        tags.get("shelter_type") in {"bomb_shelter", "bomb", "basement"}
-        or tags.get("emergency") in {"bomb_shelter", "shelter", "air_raid_shelter"}
-        or tags.get("bunker_type") == "bomb_shelter"
-        or tags.get("amenity") == "bomb_shelter"
-    ):
-        return SHELTER
     if tags.get("place") in TOWNS:
         return TOWN
     amenity = tags.get("amenity")
@@ -101,9 +93,7 @@ def place_kind(tags) -> int | None:
         return METRO
     if amenity == "parking" and tags.get("parking") == "underground":
         return PARKING
-    if re.search("незламн", called(tags), re.I):
-        return HELP
-    return {"pharmacy": PHARMACY, "hospital": HOSPITAL, "clinic": HOSPITAL, "drinking_water": DRINK, "water_point": DRINK, "fuel": FUEL}.get(amenity)
+    return {"pharmacy": PHARMACY, "hospital": HOSPITAL, "clinic": HOSPITAL, "fuel": FUEL}.get(amenity)
 
 
 def is_shut(tags) -> bool:
@@ -276,82 +266,6 @@ def groups(points: list[tuple[int, int]]) -> list[list[int]]:
     return out
 
 
-PREFIX = r"\b(вулиця|вулиці|вул|проспект|просп|пр-т|пр|бульвар|бульв|б-р|площа|пл|провулок|пров|узвіз|шосе|набережна|майдан|м|місто)\b\.?"
-
-
-def bare(street: str) -> str:
-    """A name of a street without its kind and signs: every source writes them in its own way."""
-    s = re.sub(r"[’'ʼ`\"«»]", "", street.lower()).replace(".", ". ")
-    words = re.sub(r"[.,\-–]|\(.*", " ", re.sub(PREFIX, " ", s)).split()
-    return " ".join(w for w in words if len(w) > 1 or w.isdigit())  # "Франка І." and "І. Франка" are "франка"
-
-
-class Addresses:
-    """Finds a house by its address, or says that it cannot."""
-
-    def __init__(self, houses: list[tuple[int, dict]], names: list[str], middle: tuple[int, int] = (0, 0), far: float = math.inf):
-        self.streets: dict[str, list[dict]] = {}
-        # A list of a city means the street of the city and not of a village near it.
-        away = [min(math.dist(at, middle) for at in numbers.values()) for _, numbers in houses]
-        nearest: dict[str, float] = {}
-        for i in sorted(range(len(houses)), key=lambda i: away[i]):
-            name = bare(names[houses[i][0]])
-            if away[i] <= min(far, nearest.setdefault(name, away[i]) + 1500):
-                self.streets.setdefault(name, []).append(houses[i][1])
-        self.last: dict[str, list] = {}
-        for name in self.streets:
-            if name:
-                self.last.setdefault(name.split()[-1], []).append(name)
-
-    def find(self, street: str, house: str) -> tuple[int, int] | None:
-        name, number = bare(street), re.sub(r"[\s\-]", "", house).upper()
-        if name not in self.streets:
-            # "Р. Кириченко" is "Раїси Кириченко", if there is only one such street.
-            same = self.last.get(name.split()[-1] if name else "", [])
-            if len(same) != 1:
-                return None
-            name = same[0]
-        plain = re.match(r"\d+", number)
-        if not plain:
-            return None
-        every = self.streets[name]
-        exact = next((n[k] for k in (number, plain[0]) for n in every if k in n), None)
-        return exact or next((at for n in every if (at := self.between(n, int(plain[0])))), None)
-
-    @staticmethod
-    def between(numbers: dict, n: int) -> tuple[int, int] | None:
-        """The map does not know the house, but it knows its neighbours on the same side."""
-        same = sorted((int(m[0]), at) for k, at in numbers.items() if (m := re.match(r"\d+", k)) and int(m[0]) % 2 == n % 2)
-        low = max((x for x in same if x[0] < n), default=None, key=lambda x: x[0])
-        high = min((x for x in same if x[0] > n), default=None, key=lambda x: x[0])
-        if low and high and high[0] - low[0] <= 16 and math.dist(low[1], high[1]) < 250:
-            t = (n - low[0]) / (high[0] - low[0])
-            return round(low[1][0] + (high[1][0] - low[1][0]) * t), round(low[1][1] + (high[1][1] - low[1][1]) * t)
-        near = [x for x in (low, high) if x and abs(x[0] - n) <= 2]
-        return near[0][1] if near else None
-
-    def parse(self, s: dict) -> tuple[int, int] | None:
-        if s["street"] and s["house"]:
-            return self.find(s["street"], s["house"])
-        # "м. Полтава, вул. Р. Кириченко, 72"
-        found = re.search(r"((?:вул|просп|пр|бульв|б-р|пл|пров|шосе|узвіз)[^,]*),?\s*(?:буд\.?\s*)?№?\s*(\d+[\s\-]?[А-Яа-яІі]?)\b", s["address"] or s["street"], re.I)
-        return self.find(found[1], found[2]) if found else None
-
-
-def is_here(city: str, s: dict, owner: str) -> bool:
-    """Is a shelter without coordinates in this city? "Шевченка, 5" is in every town of the country."""
-    name = city.lower()
-    here = re.compile(rf"\b{re.escape(name)}\b")
-    town = s["town"].lower()
-    if re.search("[а-яіїєґ]{3}", town):
-        return bool(here.search(town)) and not re.search("район|область", town)
-    address = s["address"].lower()
-    if re.search(r"\b(м|с|смт|сел|село|місто|селище)\b\.?\s*[а-яіїєґ]", address):
-        return bool(re.search(rf"\b(м|місто)\b\.?\s*{re.escape(name)}\b", address))
-    # Nothing about the town: then it is the town of those who have published the list.
-    return bool(re.search(rf"\b{re.escape(name[:-1])}[а-яіїєґ]*ка міська рада", owner.lower()))
-
-
 class City:
     def __init__(self, city: dict):
         self.city = city
@@ -366,9 +280,6 @@ class City:
         self.places: list = []
         self.addresses: dict[int, list] = {}
         self.shut: set[int] = set()  # nodes that a car cannot pass
-        self.metro: list = []  # pieces of the underground: a line and whether it is in a tunnel
-        self.unknown = 0  # shelters whose address is not on the map
-        self.sources: list = []
         self.bans: list = []  # turns that the signs forbid: from a way, over a node, to a way
 
     def xy(self, lon: float, lat: float) -> tuple[int, int]:
@@ -407,8 +318,6 @@ class City:
 
     def way(self, o, tags) -> None:
         kind = road(tags)
-        if tags.get("railway") in {"subway", "light_rail"}:
-            self.metro.append(([self.xy(n.lon, n.lat) for n in o.nodes if n.location.valid()], tags.get("tunnel", "no") != "no"))
         line = RAIL if tags.get("railway") in {"rail", "light_rail"} and "service" not in tags else STREAM if tags.get("waterway") in {"river", "stream", "canal"} else None
         if kind is None and line is None:
             return
@@ -493,48 +402,6 @@ class City:
                     numbers.setdefault(*list_[i])
                 out.append((name, numbers))
         return out
-
-    def underground(self, at: tuple[int, int]) -> bool:
-        """Half of the metro of Kyiv runs in the open: a station there protects from nothing."""
-        best, deep = 300.0, False
-        for points, tunnel in self.metro:
-            for (ax, ay), (bx, by) in pairwise(points):
-                dx, dy = bx - ax, by - ay
-                size = dx * dx + dy * dy
-                t = max(0.0, min(1.0, ((at[0] - ax) * dx + (at[1] - ay) * dy) / size)) if size else 0.0
-                far = math.dist(at, (ax + dx * t, ay + dy * t))
-                if far < best:
-                    best, deep = far, tunnel
-        return deep
-
-    def official(self, lists: list[dict]) -> list[dict]:
-        """Adds the shelters that the city itself has published. Returns whose lists these are."""
-        self.places = [p for p in self.places if p[0] != METRO or self.underground(p[1])]
-        book = Addresses(self.houses, self.names.list, (self.w // 2, self.h // 2), self.h * 0.35)
-        sources = []
-        for x in lists:
-            count = 0
-            for s in x["shelters"]:
-                if s["lat"]:
-                    at = self.xy(s["lon"], s["lat"])
-                    if not self.inside(at):
-                        continue
-                else:
-                    if not is_here(self.city["name"], s, x["owner"]):
-                        continue
-                    at = book.parse(s)
-                    if not at:
-                        self.unknown += 1
-                        continue
-                where = f"{s['street']}, {s['house']}".strip(", ") if s["street"] else re.sub(r"^\d{5},?\s*", "", s["address"])
-                kind = s["kind"] if re.search("[а-яії]{4}", s["kind"], re.I) else "Укриття"
-                metro = "метро" in kind.lower()
-                name = (where if where.lower().startswith(kind.lower()) else f"{kind[0].upper()}{kind[1:]}, {where}").strip(", ")[:90]
-                self.places.append((METRO if metro else SHELTER, at, self.names(name), min(s["seats"], 20000), s["wheels"]))
-                count += 1
-            if count:
-                sources.append({"owner": x["owner"], "date": x["date"], "url": x["url"], "count": count})
-        return sorted(sources, key=lambda s: -s["count"])[:6]
 
     def graph(self) -> tuple[list, list]:
         """Roads are cut where they meet: a node is a crossing or an end."""
@@ -643,18 +510,18 @@ class City:
         sections["names"] = "\n".join(self.names.list).encode()
         head = {
             "id": self.city["id"], "name": self.city["name"], "date": date, "west": self.west, "south": self.south, "scale": SCALE,
-            "w": self.w, "h": self.h, "speed": SPEED, "count": count, "sources": self.sources, "unknown": self.unknown, "size": {k: len(v) for k, v in sections.items()},
+            "w": self.w, "h": self.h, "speed": SPEED, "count": count, "size": {k: len(v) for k, v in sections.items()},
         }  # fmt: skip
         text = json.dumps(head, ensure_ascii=False).encode()
         data = b"DRG1" + array("I", [len(text)]).tobytes() + text + b"".join(sections.values())
         about = {
             "id": self.city["id"], "name": self.city["name"], "lat": self.city["lat"], "lon": self.city["lon"], "km": self.city["km"],
-            "people": self.city["people"], "shelters": sum(p[0] == SHELTER for p in places), "metro": sum(p[0] == METRO for p in places), "date": date,
+            "people": self.city["people"], "date": date,
         }  # fmt: skip
         return gzip.compress(data, 9, mtime=0), about
 
     def unique_places(self) -> list:
-        """The same shelter is often drawn twice, as a point and as a building."""
+        """The same pharmacy is often drawn twice, as a point and as a building."""
         out: list = []
         cells: dict = {}
         for p in sorted(self.places, key=lambda p: (p[0], not p[2], -p[3], p[1])):
@@ -719,14 +586,13 @@ def cut(path: str, list_: list[dict], folder: Path) -> None:
         (half / piece(c, folder).name).rename(piece(c, folder))
 
 
-def make(job: tuple[dict, str, str, str, str]) -> dict:
-    city, source, target, date, shelters = job
+def make(job: tuple[dict, str, str, str]) -> dict:
+    city, source, target, date = job
     c = City(city)
     c.read(source)
-    c.sources = c.official(json.loads(Path(shelters).read_text()))
     data, about = c.pack(date)
     Path(target).write_bytes(data)
-    return {**about, "bytes": len(data), "unknown": c.unknown}
+    return {**about, "bytes": len(data)}
 
 
 def main() -> None:
@@ -737,18 +603,17 @@ def main() -> None:
     info = json.loads(subprocess.run(["osmium", "fileinfo", "-j", path], check=True, capture_output=True).stdout)
     date = info["header"]["option"].get("osmosis_replication_timestamp", "")[:10]
     chosen = [c for c in cities(path, work) if not sys.argv[3:] or c["id"] in sys.argv[3:]]
-    shelters = str(Path(path).parent / "shelters.json")
     path = dense(path, work)
     made = Path(path).stat().st_mtime
     fresh = [c for c in chosen if not (piece(c, work).exists() and piece(c, work).stat().st_mtime > made)]
     for i in range(0, len(fresh), 12):
         cut(path, fresh[i : i + 12], work)
-    jobs = [(c, str(piece(c, work)), str(out / f"{c['id']}.city"), date, shelters) for c in chosen]
+    jobs = [(c, str(piece(c, work)), str(out / f"{c['id']}.city"), date) for c in chosen]
     # Not a fork: osmium has threads, and a copy of the process would wait for them for ever.
     with ProcessPoolExecutor(2, mp_context=get_context("spawn")) as pool:
         done = []
         for about in pool.map(make, jobs):
-            print(f"{about['name']}: {about['bytes'] / 1e6:.1f} MB, shelters {about['shelters']}, not found {about.pop('unknown')}", flush=True)
+            print(f"{about['name']}: {about['bytes'] / 1e6:.1f} MB", flush=True)
             done.append(about)
     (out / "cities.json").write_text(json.dumps(done, ensure_ascii=False))
 

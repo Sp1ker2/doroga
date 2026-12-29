@@ -2,7 +2,7 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
-  schedule: [{ cron: "40 2 * * 2" }] # fresh streets and shelters every week
+  schedule: [{ cron: "40 2 * * 2" }] # fresh streets every week
 permissions: { contents: read }
 
 jobs:
@@ -42,7 +42,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         with: { name: cities, path: cities/out, retention-days: 3 }
 
-  publish: # only what has passed the tests, and never without the shelters
+  publish: # only what has passed the tests, and never without the cities
     needs: [site, cities]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

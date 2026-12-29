@@ -3,7 +3,7 @@
     python3 town.py town.osm
 
 Twenty by twenty blocks of 100 metres near Kyiv, a river with two bridges, a
-one-way street, a forbidden turn, houses with numbers, shelters.
+one-way street, a forbidden turn, houses with numbers, a pharmacy, two filling stations.
 """
 
 import sys
@@ -65,9 +65,8 @@ def draw() -> str:
             a, b, c, d = x + 0.2, x + 0.8, y + 0.15, y + 0.4
             street = f"{EAST[y % 5]} {y // 5 + 1}" if y >= 5 else f"вулиця {EAST[y]}"
             way([(a, c), (b, c), (b, d), (a, d), (a, c)], building="yes", addr__street=street, addr__housenumber=str(2 * x + 1))
-    # Two shelters: the nearer one from the middle of the bank is over the river.
-    node(10.5, 8.05, amenity="shelter", shelter_type="bomb_shelter", name="За річкою")
-    node(12.5, 4.05, amenity="shelter", shelter_type="bomb_shelter", name="На нашому березі", capacity="150")
+    node(10.5, 8.05, amenity="fuel", name="За річкою")
+    node(12.5, 4.05, amenity="fuel", name="На нашому березі")
     node(4.5, 10.05, amenity="pharmacy", name="Аптека на розі")
     # From Садова eastwards it is forbidden to turn left at the fourth crossing: way 1 is Садова.
     relation = f'<relation id="1" version="1"><member type="way" ref="1" role="from"/><member type="node" ref="{node(4, 0)}" role="via"/><member type="way" ref="{fourth}" role="to"/>{tags({"type": "restriction", "restriction": "no_left_turn"})}</relation>'
