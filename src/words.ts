@@ -27,6 +27,8 @@ export function minutes(seconds: number): string {
   const m = Math.max(1, Math.round(seconds / 60))
   return m < 60 ? `${m} хв` : `${Math.floor(m / 60)} год ${m % 60} хв`
 }
+/** When we shall be there, by the clock on the wall. */
+export const arrival = (seconds: number, now = Date.now()) => new Date(now + seconds * 1000).toLocaleTimeString('uk', { hour: '2-digit', minute: '2-digit' })
 export function ago(ms: number): string {
   const m = Math.round(ms / 60_000)
   return m < 1 ? 'щойно' : m < 60 ? `${m} хв тому` : 'понад годину тому'
