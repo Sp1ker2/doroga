@@ -1,12 +1,11 @@
 /** Reads the file of a city. See cities/build.py for how it is written. */
 export const Flag = { foot: 1, forward: 2, back: 4, steps: 8, tunnel: 16, bridge: 32, round: 64 } as const
-export const Kind = { shelter: 0, metro: 1, parking: 2, pharmacy: 3, hospital: 4, drink: 5, fuel: 6, help: 7, town: 8 } as const
+/** Zero was a shelter: files that phones have kept may still hold it. */
+export const Kind = { metro: 1, parking: 2, pharmacy: 3, hospital: 4, drink: 5, fuel: 6, help: 7, town: 8 } as const
 
 export interface Head {
   id: string; name: string; date: string; west: number; south: number; scale: number; w: number; h: number; speed: number[]
   count: { nodes: number; edges: number; turns: number; areas: number; lines: number; places: number; houses: number }
-  sources: { owner: string; date: string; url: string; count: number }[]
-  unknown: number // published shelters whose address is not on the map
   size: Record<'nodes' | 'edges' | 'turns' | 'areas' | 'lines' | 'places' | 'houses' | 'names', number>
 }
 export interface Place { id: number; kind: number; x: number; y: number; name: string; seats: number; wheels: boolean }
@@ -152,7 +151,7 @@ export function readCity(data: Uint8Array): City {
   const names = new TextDecoder().decode(data.subarray(at, at + head.size.names)).split('\n')
   const places: Place[] = Array.from({ length: count.places }, (_, id) => ({
     id, kind: atPlaces.next(), x: atPlaces.signed() * kx, y: atPlaces.signed() * ky, name: names[atPlaces.next()]!, seats: atPlaces.next(), wheels: atPlaces.next() === 1,
-  }))
+  })).filter((p) => p.kind !== 0)
   const streets: Street[] = Array.from({ length: count.houses }, () => {
     const name = names[atHouses.next()]!
     const many = atHouses.next()

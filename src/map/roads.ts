@@ -1,4 +1,4 @@
-import { boxesOf, Flag, Kind, Squares, type City, type Place } from './city'
+import { boxesOf, Flag, Squares, type City } from './city'
 
 export type Way = 'foot' | 'car'
 export interface Point { x: number; y: number }
@@ -9,7 +9,9 @@ export type Turn = 'start' | 'straight' | 'slight-left' | 'left' | 'sharp-left' 
 const ROUND = 90
 const degrees = (a: number) => ((((a * 180) / Math.PI + 540) % 360) + 360) % 360 - 180
 export interface Step { turn: Turn; street: string; length: number; at: number; exit?: number }
-export interface Route { points: Float32Array; /** metres from the start to each point */ along: Float32Array; length: number; seconds: number; steps: Step[] }
+export interface Route { points: Float32Array; /** metres from the start to each point */ along: Float32Array; length: number; seconds: number; steps: Step[]; /** the street that tells this route from the others */ via: string }
+/** A piece of a road on the way, in metres from the beginning of the edge. */
+interface Leg { edge: number; from: number; to: number }
 
 const FOOT = 1.3 // metres a second
 /** Walking beside fast cars is unpleasant, steps are slow. */
@@ -61,7 +63,6 @@ export class Roads {
   private readonly from: Uint32Array
   private readonly out: Uint32Array // edges of a node
   private readonly squares: Squares
-  private readonly shelters = new Map<number, { place: Place; snap: Snap }[]>()
   private readonly bans = new Set<number>() // node × edges, see key()
   // The answer of a search. A state is an edge and its direction: 2·edge for
   // forward, 2·edge + 1 for back. Bans on turns need to know where one came from.
@@ -69,6 +70,8 @@ export class Roads {
   private readonly by: Int32Array
   private readonly mark: Uint32Array
   private turn = 0
+  /** How much dearer the roads of the routes that are found already seem: so the next search goes elsewhere. */
+  private extra: Float32Array | null = null
 
   /** `corner`: seconds that a person on foot gives for one turn less. Easier to remember, easier to follow. */
   constructor(readonly city: City, private readonly corner = 4) {
@@ -86,11 +89,6 @@ export class Roads {
     const states = city.a.length * 2
     ;[this.cost, this.by, this.mark] = [new Float64Array(states), new Int32Array(states), new Uint32Array(states)]
     for (let i = 0; i < city.turns.length; i += 3) this.bans.add(this.key(city.turns[i]!, city.turns[i + 1]!, city.turns[i + 2]!))
-    for (const place of city.places) {
-      if (place.kind > Kind.parking) continue
-      const snap = this.snap(place, 'foot', 150)
-      if (snap) this.shelters.set(snap.edge, [...(this.shelters.get(snap.edge) ?? []), { place, snap }])
-    }
   }
 
   near(x: number, y: number, far: number) { return this.squares.find(x - far, y - far, x + far, y + far) }
@@ -117,6 +115,9 @@ export class Roads {
       if (best || reach >= limit) return best
     }
   }
+
+  /** What a metre costs for the search. */
+  private price(edge: number, forward: boolean, way: Way): number { return this.pace(edge, forward, way) * (1 + (this.extra?.[edge] ?? 0)) }
 
   /** Seconds for a metre of an edge, or infinity in a forbidden direction. */
   private pace(edge: number, forward: boolean, way: Way): number {
@@ -156,8 +157,8 @@ export class Roads {
       this.by[state] = by
       heap.push(cost + rest(this.end(state)), state)
     }
-    add(2 * start.edge, (length[start.edge]! - start.along) * this.pace(start.edge, true, way) + first(true), -1)
-    add(2 * start.edge + 1, start.along * this.pace(start.edge, false, way) + first(false), -1)
+    add(2 * start.edge, (length[start.edge]! - start.along) * this.price(start.edge, true, way) + first(true), -1)
+    add(2 * start.edge + 1, start.along * this.price(start.edge, false, way) + first(false), -1)
     while (heap.size) {
       const [key, state] = heap.pop()
       const cost = this.cost[state]!
@@ -171,7 +172,7 @@ export class Roads {
         // A car turns round only where the road ends.
         if (way === 'car' && ((e === was && !alone) || this.bans.has(this.key(was, node, e)))) continue
         for (const forward of a[e] === b[e] ? [true, false] : [a[e] === node]) {
-          const pace = this.pace(e, forward, way)
+          const pace = this.price(e, forward, way)
           if (pace < Infinity) add(2 * e + (forward ? 0 : 1), cost + length[e]! * pace + this.bend(way, was, !(state & 1), e, forward), state)
         }
       }
@@ -179,9 +180,48 @@ export class Roads {
   }
 
   /** `course` is where the person is going now, in radians from the north: a car does not turn round for nothing. */
-  route(start: Point, end: Point, way: Way, course: number | null = null): Route | null {
+  route(start: Point, end: Point, way: Way, course: number | null = null): Route | null { return this.routes(start, end, way, course, 1)[0] ?? null }
+
+  /** The best route and up to `count` in all that are really different and not much longer. */
+  routes(start: Point, end: Point, way: Way, course: number | null = null, count = 3): Route[] {
     const [from, to] = [this.snap(start, way), this.snap(end, way)]
-    return from && to && this.between(from, to, way, course, way === 'foot' ? end : null)
+    if (!from || !to) return []
+    const search = () => this.between(from, to, way, course, way === 'foot' ? end : null)
+    let last = search()
+    if (!last) return []
+    const found = [last]
+    const best = last.route
+    const size = (l: Leg) => Math.abs(l.to - l.from)
+    if (count > 1 && best.length > 800) {
+      this.extra = new Float32Array(this.city.a.length)
+      try {
+        for (let tries = 0; tries < 6 && found.length < count; tries++) {
+          for (const e of new Set(last.legs.map((l) => l.edge))) this.extra[e]! += 0.35
+          last = search()
+          if (!last) break
+          if (last.route.seconds > best.seconds * 1.4 + 60 || last.route.length > best.length * 1.8) continue
+          const { legs, route } = last
+          const common = found.map((f) => { const known = new Set(f.legs.map((l) => l.edge)); return legs.reduce((n, l) => n + (known.has(l.edge) ? size(l) : 0), 0) / route.length })
+          if (Math.max(...common) < 0.7) found.push(last)
+        }
+      } finally {
+        this.extra = null
+      }
+    }
+    // "By Садова" says something only if the other routes do not go there.
+    const streets = found.map(({ legs }) => {
+      const out = new Map<number, number>()
+      for (const l of legs) if (this.city.name[l.edge]) out.set(this.city.name[l.edge]!, (out.get(this.city.name[l.edge]!) ?? 0) + size(l))
+      return out
+    })
+    for (const [i, f] of found.entries()) {
+      let most = 0
+      for (const [name, metres] of streets[i]!) {
+        const own = metres - Math.max(0, ...streets.map((s, k) => (k === i ? 0 : s.get(name) ?? 0)))
+        if (own > most) [most, f.route.via] = [own, this.city.names[name]!]
+      }
+    }
+    return [found[0]!, ...found.slice(1).sort((p, q) => p.route.seconds - q.route.seconds)].map((f) => f.route)
   }
 
   /** Does this direction of the road lead back from where the person is going? */
@@ -197,7 +237,7 @@ export class Roads {
     return Math.abs(degrees(line + (forward ? 0 : Math.PI) - course)) > 110
   }
 
-  private between(from: Snap, to: Snap, way: Way, course: number | null = null, end: Point | null = null): Route | null {
+  private between(from: Snap, to: Snap, way: Way, course: number | null = null, end: Point | null = null): { route: Route; legs: Leg[] } | null {
     const first = (forward: boolean) => (way === 'car' && this.against(from, forward, course) ? ROUND : 0)
     const { a, b, length, nodes } = this.city
     const fastest = way === 'foot' ? 0.95 / FOOT : 3.6 / Math.max(...this.city.head.speed)
@@ -205,14 +245,14 @@ export class Roads {
     let best = Infinity
     let last = -1 // the state before the last edge
     let [enter, leave] = [from.along, to.along] // where the last edge begins for us
-    if (from.edge === to.edge) best = Math.abs(to.along - from.along) * this.pace(from.edge, to.along >= from.along, way) + first(to.along >= from.along)
+    if (from.edge === to.edge) best = Math.abs(to.along - from.along) * this.price(from.edge, to.along >= from.along, way) + first(to.along >= from.along)
     if (Number.isNaN(best)) best = Infinity // no distance in a forbidden direction
     this.walk(from, way, first, rest, (state, node, cost) => {
       if (cost + rest(node) >= best) return true
       if (way === 'car' && (state >> 1 === to.edge || this.bans.has(this.key(state >> 1, node, to.edge)))) return false
       for (const forward of [true, false]) {
         if (node !== (forward ? a : b)[to.edge]) continue
-        const c = cost + (forward ? to.along : length[to.edge]! - to.along) * this.pace(to.edge, forward, way)
+        const c = cost + (forward ? to.along : length[to.edge]! - to.along) * this.price(to.edge, forward, way)
         if (c < best) [best, last, enter, leave] = [c, state, forward ? 0 : length[to.edge]!, to.along]
       }
       return false
@@ -225,43 +265,10 @@ export class Roads {
     }
     legs.reverse()
     const used = legs.filter((l) => l.from !== l.to || legs.length === 1)
-    return this.describe(used, best, way, end, this.against(from, used[0]!.to >= used[0]!.from, course))
-  }
-
-  /** The nearest places to hide, by the way on foot and not by the straight line. */
-  hide(start: Point, count: number): { place: Place; route: Route }[] {
-    const from = this.snap(start, 'foot')
-    if (!from) return []
-    const { a, b, length } = this.city
-    const found = new Map<number | string, { place: Place; snap: Snap; cost: number }>()
-    const see = (edge: number, cost: (s: Snap) => number) => {
-      for (const s of this.shelters.get(edge) ?? []) {
-        // Metro and car parks go down when there is a real shelter not much farther.
-        const c = cost(s.snap) + (s.snap.far * 1.3) / FOOT + (s.place.kind === Kind.parking ? 180 : 0)
-        // Six doors of one station are one shelter.
-        const id = s.place.kind === Kind.metro ? s.place.name || `${Math.round(s.place.x / 300)} ${Math.round(s.place.y / 300)}` : s.place.id
-        if (c < (found.get(id)?.cost ?? Infinity)) found.set(id, { ...s, cost: c })
-      }
-    }
-    see(from.edge, (s) => Math.abs(s.along - from.along) * this.pace(from.edge, true, 'foot'))
-    const enough = () => [...found.values()].sort((p, q) => p.cost - q.cost)[count - 1]?.cost ?? Infinity
-    let limit = enough()
-    this.walk(from, 'foot', () => 0, () => 0, (_, node, cost) => {
-      if (cost > limit) return true
-      for (let k = this.from[node]!; k < this.from[node + 1]!; k++) {
-        const e = this.out[k]!
-        if (!this.shelters.has(e) || !(this.city.flags[e]! & Flag.foot)) continue
-        const pace = this.pace(e, true, 'foot')
-        see(e, (s) => cost + (node === a[e] ? s.along : length[e]! - s.along) * pace)
-        if (a[e] === b[e]) see(e, (s) => cost + s.along * pace)
-        limit = enough()
-      }
-      return false
-    })
-    return [...found.values()].sort((p, q) => p.cost - q.cost).slice(0, count).flatMap(({ place, snap }) => {
-      const route = this.between(from, snap, 'foot', null, place)
-      return route ? [{ place, route }] : []
-    })
+    // The route itself is not dearer than it is, only the search saw it so.
+    const more = this.extra ? used.reduce((n, l) => n + Math.abs(l.to - l.from) * this.pace(l.edge, l.to >= l.from, way) * this.extra![l.edge]!, 0) : 0
+    const route = this.describe(used, best - more, way, end, this.against(from, used[0]!.to >= used[0]!.from, course))
+    return { route, legs: used }
   }
 
   /** Another road that also goes on ahead, where one could go by mistake. The angle is from our road to that one. */
@@ -314,7 +321,7 @@ export class Roads {
     return Math.atan2(x - points[2 * start]!, y - points[2 * start + 1]!)
   }
 
-  private describe(legs: { edge: number; from: number; to: number }[], seconds: number, way: Way, end: Point | null, back: boolean): Route {
+  private describe(legs: Leg[], seconds: number, way: Way, end: Point | null, back: boolean): Route {
     const { from, points, name, names, flags } = this.city
     const line: number[] = []
     const add = (x: number, y: number) => {
@@ -422,7 +429,7 @@ export class Roads {
     steps.push({ turn: 'finish', street: '', length: 0, at: total })
     for (let i = 0; i + 1 < steps.length; i++) steps[i]!.length = steps[i + 1]!.at - steps[i]!.at
     const plain = steps.map(({ turn, street, length, at, exit }) => (exit === undefined ? { turn, street, length, at } : { turn, street, length, at, exit }))
-    return { points: Float32Array.from(line), along, length: total, seconds: way === 'foot' ? total / FOOT : seconds, steps: plain }
+    return { points: Float32Array.from(line), along, length: total, seconds: way === 'foot' ? total / FOOT : seconds, steps: plain, via: '' }
   }
 
   /** Can one leave the ring at the end of this edge? */

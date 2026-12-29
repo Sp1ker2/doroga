@@ -27,8 +27,7 @@ const actions = {
     return canvas.transferToImageBitmap()
   },
   labels: (x0: number, y0: number, x1: number, y1: number, scale: number) => painter.labels(x0, y0, x1, y1, scale),
-  route: (from: Point, to: Point, way: Way, course: number | null) => roads.route(from, to, way, course),
-  hide: (from: Point, count: number) => roads.hide(from, count),
+  routes: (from: Point, to: Point, way: Way, course: number | null, count: number) => roads.routes(from, to, way, course, count),
   find: (text: string, near: Point | null) => finder.find(text, near),
   name: (p: Point) => finder.name(p.x, p.y, (far) => roads.near(p.x, p.y, far)),
   walk: (p: Point, spread: number) => walker.start(p, spread),

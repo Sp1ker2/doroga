@@ -1,5 +1,5 @@
 /** The files of the cities are kept in the browser for ever: they must open without any connection. */
-export interface CityCard { id: string; name: string; lat: number; lon: number; km: number; people: number; shelters: number; metro: number; date: string; bytes: number }
+export interface CityCard { id: string; name: string; lat: number; lon: number; km: number; people: number; date: string; bytes: number }
 /** The name of a city may come from a link that somebody sent: it must not lead to another file. */
 export function url(id: string): string {
   if (!/^[a-z][a-z0-9-]{0,40}$/.test(id)) throw new Told('Такого міста немає.')

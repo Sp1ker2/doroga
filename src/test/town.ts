@@ -16,7 +16,7 @@ export function town(roads: Road[], more: Partial<City> = {}, bans: [number, [nu
   const ends = roads.map((r) => [node(r.line[0]!), node(r.line.at(-1)!)] as const)
   const n = roads.length
   return {
-    head: { id: 'town', name: 'Містечко', date: '2026-12-01', west: 30, south: 50, scale: 1e5, w: 2800, h: 1800, speed: [100, 80, 55, 50, 45, 30, 15, 0, 0, 12], sources: [], unknown: 0, count: { nodes: nodes.length, edges: n, turns: bans.length, areas: 0, lines: 0, places: 0, houses: 0 }, size: {} as never },
+    head: { id: 'town', name: 'Містечко', date: '2026-12-01', west: 30, south: 50, scale: 1e5, w: 2800, h: 1800, speed: [100, 80, 55, 50, 45, 30, 15, 0, 0, 12], count: { nodes: nodes.length, edges: n, turns: bans.length, areas: 0, lines: 0, places: 0, houses: 0 }, size: {} as never },
     width: 2000, height: 2000, names, nodes: Float32Array.from(nodes.flat()),
     a: Uint32Array.from(ends, (e) => e[0]), b: Uint32Array.from(ends, (e) => e[1]),
     kind: Uint8Array.from(roads, (r) => r.kind ?? 5), flags: Uint8Array.from(roads, (r) => r.flags ?? both), name: Uint32Array.from(roads, (r) => names.indexOf(r.name ?? '')),

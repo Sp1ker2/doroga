@@ -148,7 +148,7 @@ export class Finder {
   }
 }
 
-export const placeName = ['укриття', 'метро', 'підземний паркінг', 'аптека', 'лікарня', 'питна вода', 'заправка', 'пункт незламності']
+export const placeName = ['', 'метро', 'підземний паркінг', 'аптека', 'лікарня', 'питна вода', 'заправка', 'пункт незламності']
 
 /** Things of one name that are far from each other: every village has its Садова. */
 function groups(items: number[], at: (i: number) => [number, number]): number[][] {

@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { dice, squares, town, type Road } from '../test/town'
-import { Flag, Kind, type Place } from './city'
+import { Flag } from './city'
 import { pointAt, progress, Roads } from './roads'
 
 const turns = (r: { steps: { turn: string }[] } | null) => r?.steps.map((s) => s.turn)
-const place = (id: number, x: number, y: number, kind: number = Kind.shelter): Place => ({ id, kind, x, y, name: `№${id}`, seats: 0, wheels: false })
 
 describe('routes', () => {
   it('says left and right as a person who goes there', () => {
@@ -123,40 +122,51 @@ describe('routes', () => {
   })
 })
 
-describe('shelters', () => {
-  it('the nearest by the way, not by the straight line', () => {
-    // A river between us and the first one: the bridge is far.
-    const roads: Road[] = [{ line: [[0, 0], [500, 0]] }, { line: [[500, 0], [500, 60]] }, { line: [[500, 60], [0, 60]] }]
-    const engine = new Roads(town(roads, { places: [place(0, 20, 62), place(1, 220, 5), place(2, 480, 3)] }))
-    const found = engine.hide({ x: 20, y: 0 }, 3)
-    expect(found.map((f) => f.place.id)).toEqual([1, 2, 0])
-    expect(found[0]!.route.length).toBeCloseTo(200)
-  })
-  it('counts the way from the road to the door', () => {
-    const engine = new Roads(town([{ line: [[0, 0], [500, 0]] }], { places: [place(0, 200, 80)] }))
-    const { route } = engine.hide({ x: 0, y: 0 }, 1)[0]!
-    expect(route.length).toBeCloseTo(280)
-    expect(route.steps).toMatchObject([{ turn: 'start' }, { turn: 'left', at: 200 }, { turn: 'finish', at: 280 }])
-  })
-  it('six doors of one station are one shelter', () => {
-    const doors = [0, 1, 2].map((i) => ({ ...place(i, 100 + i * 30, 5, Kind.metro), name: 'Лісова' }))
-    const engine = new Roads(town([{ line: [[0, 0], [500, 0]] }], { places: [...doors, place(3, 400, 5)] }))
-    expect(engine.hide({ x: 0, y: 0 }, 3).map((f) => f.place.id)).toEqual([0, 3])
-  })
-  it('finds all of them in the right order', () => {
-    const random = dice(3)
-    const places = Array.from({ length: 40 }, (_, i) => place(i, random() * 900, random() * 900))
-    const engine = new Roads(town(squares(9, 100), { places }), 0)
-    for (let k = 0; k < 20; k++) {
-      const me = { x: random() * 900, y: random() * 900 }
-      const long = (p: Place) => { const far = engine.snap(p, 'foot')!.far; return engine.route(me, p, 'foot')!.length + far * (far > 12 ? 0.3 : 1.3) }
-      const want = places.map(long).sort((a, b) => a - b)[0]!
-      expect(long(engine.hide(me, 3)[0]!.place)).toBeCloseTo(want, 1)
+describe('several routes to choose from', () => {
+  const roads = new Roads(town(squares(12, 100)))
+  const [start, end] = [{ x: 0, y: 550 }, { x: 1200, y: 650 }]
+  it('are different, not much longer, and the best one is first', () => {
+    const found = roads.routes(start, end, 'car')
+    expect(found).toHaveLength(3)
+    expect(found[0]).toMatchObject({ length: roads.route(start, end, 'car')!.length, seconds: roads.route(start, end, 'car')!.seconds })
+    const metres = (r: { points: Float32Array; along: Float32Array }) => new Set(Array.from(r.along, (_, i) => `${r.points[2 * i]} ${r.points[2 * i + 1]}`))
+    for (const [i, r] of found.entries()) {
+      expect(r.seconds).toBeGreaterThanOrEqual(found[0]!.seconds - 1e-6)
+      expect(r.seconds).toBeLessThan(found[0]!.seconds * 1.4 + 60)
+      for (const other of found.slice(0, i)) {
+        const known = metres(other)
+        const mine = [...metres(r)]
+        expect(mine.filter((m) => known.has(m)).length / mine.length).toBeLessThan(0.75)
+      }
     }
   })
-  it('says nothing when there is nowhere to go', () => {
-    expect(new Roads(town([{ line: [[0, 0], [50, 0]] }])).hide({ x: 5, y: 5 }, 3)).toEqual([])
+  it('are called by the street that the others do not have', () => {
+    const names = roads.routes(start, end, 'car').map((r) => r.via)
+    expect(names.every(Boolean)).toBe(true)
+    expect(new Set(names).size).toBe(3)
   })
+  it('the time of each is its own: the same as when only it is there', () => {
+    // Two roads round a lake, nothing else: the second one is longer by 200 metres.
+    const lake: Road[] = [
+      { line: [[0, 100], [100, 100]] }, { line: [[100, 100], [100, 200], [1100, 200], [1100, 100]], name: 'Верхня' }, { line: [[100, 100], [100, -100], [1100, -100], [1100, 100]], name: 'Нижня' }, { line: [[1100, 100], [1200, 100]] },
+    ]
+    const both = new Roads(town(lake)).routes({ x: 10, y: 100 }, { x: 1190, y: 100 }, 'car')
+    expect(both.map((r) => r.via)).toEqual(['Верхня', 'Нижня'])
+    const alone = new Roads(town(lake.filter((r) => r.name !== 'Верхня'))).route({ x: 10, y: 100 }, { x: 1190, y: 100 }, 'car')!
+    expect(both[1]!.seconds).toBeCloseTo(alone.seconds)
+    expect(both[1]!.length).toBeCloseTo(alone.length)
+  })
+  it('there is one when there is only one, and none when there is no way', () => {
+    const c = town([{ line: [[0, 0], [2000, 0]] }, { line: [[0, 900], [50, 900]] }])
+    expect(new Roads(c).routes({ x: 0, y: 0 }, { x: 1990, y: 0 }, 'car')).toHaveLength(1)
+    expect(new Roads(c).routes({ x: 0, y: 0 }, { x: 20, y: 900 }, 'car')).toEqual([])
+  })
+})
+
+it('counts the way from the road to the door', () => {
+  const route = new Roads(town([{ line: [[0, 0], [500, 0]] }])).route({ x: 0, y: 0 }, { x: 200, y: 80 }, 'foot')!
+  expect(route.length).toBeCloseTo(280)
+  expect(route.steps).toMatchObject([{ turn: 'start' }, { turn: 'left', at: 200 }, { turn: 'finish', at: 280 }])
 })
 
 it('a place on the way does not jump to where the way comes back', () => {
