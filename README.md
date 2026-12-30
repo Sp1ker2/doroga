@@ -36,6 +36,10 @@ sh cities/run.sh chernihiv   # потрібен Docker; без назви збе
 npm run build && npm run preview
 ```
 
+## API
+
+Перелік міст і самі карти відкриті для будь-якої програми, ключ не потрібен: [адреси, приклад на Python і формат файла](docs/api.md).
+
 ## З чого зроблено
 
 Vue 3, TypeScript, Canvas, Web Worker. Файли міст збирає Python. Сервера немає.
