@@ -8,6 +8,7 @@ export default defineConfig({
   fullyParallel: true,
   workers: 4,
   use: {
+    launchOptions: { args: ['--mute-audio'] },
     baseURL: 'http://localhost:8131', locale: 'uk', timezoneId: 'Europe/Kyiv', viewport: { width: 390, height: 844 }, serviceWorkers: 'block', trace: 'retain-on-failure',
     geolocation: { latitude: 50.40898, longitude: 30.31408, accuracy: 8 }, permissions: ['geolocation', 'accelerometer', 'gyroscope', 'magnetometer'], ...(process.env.CI ? {} : { channel: 'chrome' }),
   },

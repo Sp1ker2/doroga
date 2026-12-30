@@ -1,4 +1,11 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test as base, type BrowserContext, type Page } from '@playwright/test'
+
+/** No test may speak through the speakers of the computer it runs on. */
+async function quiet(context: BrowserContext) {
+  await context.addInitScript(() => Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { getVoices: () => [], cancel() {}, speak() {} } }))
+  return context
+}
+const test = base.extend({ context: async ({ context }, use) => use(await quiet(context)) })
 
 // The town of cities/town.py: a block is 100 metres, the corner of the streets is 0, 0.
 const at = (x: number, y: number) => ({ latitude: 50.4 + y * 0.000898, longitude: 30.3 + x * 0.001408, accuracy: 8 })
@@ -8,7 +15,7 @@ async function listen(page: Page) {
   await page.addInitScript(() => {
     const said: string[] = []
     Object.assign(window, { said })
-    Object.defineProperty(window, 'speechSynthesis', { value: { getVoices: () => [], cancel() {}, speak: (u: SpeechSynthesisUtterance) => said.push(u.text) } })
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { getVoices: () => [], cancel() {}, speak: (u: SpeechSynthesisUtterance) => said.push(u.text) } })
   })
 }
 const said = (page: Page) => page.evaluate(() => (window as unknown as { said: string[] }).said)
@@ -214,7 +221,7 @@ test('a place is sent by a link and opens on another phone', async ({ page, brow
   await expect.poll(() => page.evaluate(() => (window as unknown as { sent: string }).sent)).toMatch(/^Я тут: .+, Тестове\. http.+#town\/50\.\d{5}\/30\.\d{5}$/)
   const link = (await page.evaluate(() => (window as unknown as { sent: string }).sent)).split(' ').at(-1)!
 
-  const other = await (await browser.newContext({ serviceWorkers: 'block' })).newPage()
+  const other = await (await quiet(await browser.newContext({ serviceWorkers: 'block' }))).newPage()
   const asked: string[] = []
   other.on('request', (r) => asked.push(r.url()))
   await other.goto(link)
@@ -237,7 +244,7 @@ test('a computer that stands still has not lost anything', async ({ page }) => {
 })
 
 test('a phone that hears nothing says so', async ({ browser }) => {
-  const context = await browser.newContext({ hasTouch: true, isMobile: true, serviceWorkers: 'block', viewport: { width: 390, height: 844 }, geolocation: at(10, 5), permissions: ['geolocation'] })
+  const context = await quiet(await browser.newContext({ hasTouch: true, isMobile: true, serviceWorkers: 'block', viewport: { width: 390, height: 844 }, geolocation: at(10, 5), permissions: ['geolocation'] }))
   const page = await context.newPage()
   await open(page)
   await expect(page.getByRole('status')).toContainText('GPS мовчить', { timeout: 25_000 })
@@ -299,7 +306,7 @@ test('a download that is cut off or forbidden says so in human words', async ({ 
 })
 
 test('works without any connection after the first visit', async ({ browser }) => {
-  const context = await browser.newContext({ serviceWorkers: 'allow', viewport: { width: 390, height: 844 }, geolocation: at(10, 5), permissions: ['geolocation'] })
+  const context = await quiet(await browser.newContext({ serviceWorkers: 'allow', viewport: { width: 390, height: 844 }, geolocation: at(10, 5), permissions: ['geolocation'] }))
   const page = await context.newPage()
   await open(page)
   await page.evaluate(async () => { await navigator.serviceWorker.ready })
