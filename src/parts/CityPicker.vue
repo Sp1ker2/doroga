@@ -54,9 +54,9 @@ async function drop(c: CityCard) {
       <p v-if="wanted" class="sent" role="status">Вам надіслали місце на карті. Щоб його побачити, відкрийте: {{ wanted }}.</p>
       <h2>Завантажте своє місто заздалегідь</h2>
       <p class="soft">Далі все працює без зв'язку. Ваше місце бачить лише ваш телефон.</p>
-      <input v-if="list.length" v-model="text" type="search" placeholder="Знайти місто" aria-label="Знайти місто" autocomplete="off" />
+      <input v-if="list.length || !problem" v-model="text" type="search" placeholder="Знайти місто" aria-label="Знайти місто" autocomplete="off" />
       <p v-if="problem || opening.problem" class="bad" role="alert">{{ problem || opening.problem }} <button v-if="problem" type="button" class="quiet" @click="load">Повторити</button></p>
-      <ul>
+      <ul :class="{ soon: !list.length && !problem }">
         <li v-for="c in shown" :key="c.id" :class="{ loading: opening.id === c.id }" :style="{ '--part': opening.part }">
           <button type="button" class="town" :disabled="!!opening.id" @click="pick(c)">
             <b>{{ c.name }}</b>
@@ -98,6 +98,7 @@ h1 { font-size: clamp(30px, 7.5vw, 50px); letter-spacing: -.02em; }
 h2 { font-size: 22px; }
 input { width: 100%; min-height: 50px; border: 0; border-radius: 14px; background: var(--field); padding: 0 16px; }
 ul { display: grid; }
+.soon { min-height: 100vh; } /* the cities come a moment later, the end of the page waits below */
 li { position: relative; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 li.loading::after { content: ''; position: absolute; left: 0; bottom: -2px; height: 4px; border-radius: 2px; width: calc(var(--part) * 100%); background: var(--sign); transition: width .2s; }
 .town { flex: 1; min-width: 0; text-align: left; padding: 12px 0; min-height: 60px; }
